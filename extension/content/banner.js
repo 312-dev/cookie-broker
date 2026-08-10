@@ -15,7 +15,6 @@
   "use strict";
 
   const HOST_ID = "lw-return-banner-host";
-  const WORDMARK = "Library Wishlist";
 
   // A claim is queued rather than run inline, so "claimed" is the start of the
   // work and not the end of it. These are the app's own claim phases (see
@@ -287,11 +286,14 @@
     const bar = document.createElement("div");
     bar.className = "bar";
     bar.setAttribute("role", "region");
-    bar.setAttribute("aria-label", "Library Wishlist purchase helper");
+    bar.setAttribute("aria-label", `${config.appName} purchase helper`);
 
     const word = document.createElement("span");
     word.className = "word";
-    word.textContent = WORDMARK;
+    // The connected app's own name, out of its profile. Hardcoding one here
+    // meant every app's bar was branded as whichever app happened to be built
+    // against first.
+    word.textContent = config.appName;
 
     // Drawn rather than fetched: an icon file would be a subresource, and the
     // store's CSP decides whether our subresources load. Built with the same
@@ -317,7 +319,7 @@
     const returnBtn = document.createElement("button");
     returnBtn.type = "button";
     returnBtn.className = "btn btn-return";
-    returnBtn.textContent = "Back to the wishlist";
+    returnBtn.textContent = `Back to ${config.appName}`;
 
     const primaryBtn = document.createElement("button");
     primaryBtn.type = "button";

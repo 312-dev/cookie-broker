@@ -290,7 +290,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   // nothing for the reader to point at and no offer to make.
   const backBtn = calls.created.find((n) => n.className.startsWith("btn btn-return"));
   check("a refusal with no purchases keeps the plain way back",
-    backBtn && backBtn.textContent === "Back to the wishlist", backBtn && backBtn.textContent);
+    backBtn && backBtn.textContent === "Back to Library Wishlist", backBtn && backBtn.textContent);
   check("and is not dressed as something the reader can settle",
     bar.className === "bar is-failed", bar.className);
 }
@@ -499,6 +499,27 @@ const tick = () => new Promise((r) => setImmediate(r));
     !calls.messages.some((m) => m.type === "app-claim"), JSON.stringify(calls.messages));
   check("lookalike host does not even ask the app about the item",
     calls.messages.length === 0, JSON.stringify(calls.messages));
+}
+
+// --- 5a. the bar wears the connected app's name, not a built-in one --------
+{
+  const { sandbox, calls } = makeContext({
+    hash: "#lw=7", hostname: "www.qobuz.com",
+    config: [{
+      profileId: "sanerbox", appName: "Sanerbox", marker: "lw",
+      stores: [{ id: "qobuz", label: "Qobuz", domain: "qobuz.com" }],
+    }],
+    respond: () => ({ ok: true, item: { artist: "A", title: "B" } }),
+  });
+  vm.runInNewContext(SRC, sandbox);
+  await tick();
+  const texts = calls.created.map((n) => n.textContent).join(" | ");
+  check("the bar is branded with the app that asked for it",
+    texts.includes("Sanerbox"), texts.slice(0, 200));
+  check("no app name is baked into the extension",
+    !texts.includes("Library Wishlist"), texts.slice(0, 200));
+  check("the way back names that app too",
+    texts.includes("Back to Sanerbox"), texts.slice(0, 200));
 }
 
 // --- 5b. a shop a profile does not name is left alone ----------------------
