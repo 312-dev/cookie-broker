@@ -51,7 +51,7 @@ async function render() {
     const box = el("div", "site");
     const name = el("div", "name");
     // The profile is named alongside the site because two profiles can want
-    // the same site, and two rows both reading "Qobuz" with different states
+    // the same site, and two rows for the same shop with different states
     // would be unreadable.
     name.append(el("span", "", `${entry.label} - ${entry.profileName}`));
     name.append(el("span", `pill ${CLASS[code] || "idle"}`, LABEL[code] || "idle"));

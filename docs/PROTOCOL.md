@@ -227,11 +227,23 @@ unchanged, so nothing has to be conditional on whether it is installed.
 | `capability` | `purchase-return`. A name, not a description. Anything else is refused. |
 | `marker` | The fragment key carrying your item id. Lower-case, digits, dashes, 16 max. |
 | `sites` | Which of your `sites` get the bar. Each must be one you declared. |
-| `api.item` | `GET`, `{id}`. Returns `{artist, title}` to show on the bar. |
-| `api.job` | `GET`, `{id}`. Returns `{state, phase, error, error_code}`, polled until terminal. |
+| `api.item` | `GET`, `{id}`. Returns `{title, subtitle}` to show on the bar. |
+| `api.job` | `GET`, `{id}`. Returns `{state, phase, phase_text, error, error_code}`, polled until terminal. |
 | `api.claim` | `POST`, `{id}`. Body `{store}`. Returns `{job_id}`. |
-| `api.pick` | `POST`, `{id}`. Body `{store, item_key, title, artist}`. Returns `{job_id}`. |
-| `api.purchases` | `GET`, `{store}`. Returns `{purchases, hidden}` for the hand-picker. |
+| `api.pick` | `POST`, `{id}`. Body `{store, item_key, title, subtitle}`. Returns `{job_id}`. |
+| `api.purchases` | `GET`, `{store}`. Returns `{purchases, hidden}`. Each purchase is `{item_key, title, subtitle, purchased_at}`. |
+
+**An item is a title and a secondary line, and nothing more.** `subtitle` is
+whatever your reader needs to tell two similarly-named things apart: a
+performer, an author, a version, a date. The extension shows it, filters on it
+and ranks by it, and has no idea what it means. Send only `title` if there is
+nothing useful to put beside it.
+
+**`phase_text` is your sentence for what the job is doing now.** Send it and it
+is shown verbatim; send nothing and the reader sees "Working on it." The bare
+`phase` name is never displayed, because a phase name is queue vocabulary and
+tells a reader mid-purchase nothing. Your queue's stages are yours; do not
+expect an extension shared by every app to know what "enumerate" means.
 
 `purchases` answers `409` with `{"error": "..."}` when your copy of the shop
 session has died. That sentence is shown to the reader as-is, because "you own

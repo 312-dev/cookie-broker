@@ -170,7 +170,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   const { sandbox, calls } = makeContext({
     hash: "#lw=97",
     hostname: "www.qobuz.com",
-    respond: () => ({ ok: true, item: { artist: "CHVRCHES", title: "Lies" } }),
+    respond: () => ({ ok: true, item: { subtitle: "CHVRCHES", title: "Lies" } }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
@@ -187,7 +187,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 {
   const { sandbox, calls } = makeContext({
     hash: "#lw=97", hostname: "www.qobuz.com",
-    respond: () => ({ ok: true, item: { artist: "A", title: "B" } }),
+    respond: () => ({ ok: true, item: { subtitle: "A", title: "B" } }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
@@ -205,7 +205,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 {
   const { sandbox, calls } = makeContext({
     hash: "#player&lw=42", hostname: "www.qobuz.com",
-    respond: () => ({ ok: true, item: { artist: "A", title: "B" } }),
+    respond: () => ({ ok: true, item: { subtitle: "A", title: "B" } }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
@@ -311,9 +311,9 @@ const tick = () => new Promise((r) => setImmediate(r));
       }
       if (m.type === "app-purchases") {
         return { ok: true, purchases: [
-          { item_key: "k1", title: "Like a Stone", artist: "Audioslave" },
-          { item_key: "k2", title: "Like a Stone", artist: "Audioslave",
-            release_title: "Audioslave", purchased_at: 1600000000 },
+          { item_key: "k1", title: "Like a Stone", subtitle: "Audioslave" },
+          { item_key: "k2", title: "Like a Stone", subtitle: "Audioslave",
+            purchased_at: 1600000000 },
         ] };
       }
       if (m.type === "app-pick") return { ok: true, jobId: 31 };
@@ -363,14 +363,14 @@ const tick = () => new Promise((r) => setImmediate(r));
   // 40 purchases, with the one that actually matches buried near the end, so
   // ordering has to do real work rather than happening to be right.
   const many = Array.from({ length: 40 }, (_, i) => ({
-    item_key: `k${i}`, title: `Filler Track ${i}`, artist: `Someone ${i}`,
+    item_key: `k${i}`, title: `Filler Track ${i}`, subtitle: `Someone ${i}`,
   }));
-  many.push({ item_key: "real", title: "Like a Stone", artist: "Audioslave" });
+  many.push({ item_key: "real", title: "Like a Stone", subtitle: "Audioslave" });
 
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", runTimers: true,
     respond: (m) => {
-      if (m.type === "app-item") return { ok: true, item: { artist: "Audioslave", title: "Like a Stone" } };
+      if (m.type === "app-item") return { ok: true, item: { subtitle: "Audioslave", title: "Like a Stone" } };
       if (m.type === "app-claim") return { ok: true, jobId: 41 };
       if (m.type === "app-job") {
         return { ok: true, job: { state: "failed", phase: "match", error: "No close enough match." } };
@@ -421,7 +421,7 @@ const tick = () => new Promise((r) => setImmediate(r));
     hash: "#lw=7", hostname: "www.qobuz.com", runTimers: true,
     respond: (m) => {
       if (m.type === "app-claim") return { ok: true, jobId: 9 };
-      if (m.type === "app-job") return { ok: true, job: { state: "running", phase: "download" } };
+      if (m.type === "app-job") return { ok: true, job: { state: "running", phase: "download", phase_text: "Downloading the file." } };
       return { ok: true, item: {} };
     },
   });
@@ -431,7 +431,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   await primary.handlers.click();
   for (let i = 0; i < 4; i++) await tick();
   const meta = calls.created.find((n) => n.className === "meta");
-  check("a phase is reported in words, not as a phase name",
+  check("the app's own sentence for the phase is what is shown",
     meta && meta.textContent === "Downloading the file.", meta && meta.textContent);
   check("a claim still working stays unclickable", primary.disabled === true);
   // Split rather than startsWith: the class is "progress" on its own when the
@@ -509,7 +509,7 @@ const tick = () => new Promise((r) => setImmediate(r));
       profileId: "sanerbox", appName: "Sanerbox", marker: "lw",
       stores: [{ id: "qobuz", label: "Qobuz", domain: "qobuz.com" }],
     }],
-    respond: () => ({ ok: true, item: { artist: "A", title: "B" } }),
+    respond: () => ({ ok: true, item: { subtitle: "A", title: "B" } }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();

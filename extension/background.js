@@ -705,7 +705,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const profile = await integrationProfile(msg.profileId);
       const body = await postJson(
         apiUrl(profile, "pick", { id: msg.itemId }),
-        { store: msg.store, item_key: msg.itemKey, title: msg.title, artist: msg.artist },
+        { store: msg.store, item_key: msg.itemKey, title: msg.title, subtitle: msg.subtitle },
         profile.name);
       return { jobId: body.job_id };
     })());

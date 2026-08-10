@@ -17,16 +17,10 @@
   const HOST_ID = "lw-return-banner-host";
 
   // A claim is queued rather than run inline, so "claimed" is the start of the
-  // work and not the end of it. These are the app's own claim phases (see
-  // CLAIM_PHASES in libwish/jobs.py), said in words that mean something to the
-  // person who just bought the record rather than to the queue.
-  const PHASE_TEXT = {
-    session: "Checking your store session.",
-    enumerate: "Looking through your purchases.",
-    match: "Matching your purchase to this track.",
-    download: "Downloading the file.",
-    verify: "Checking the file is what it claims to be.",
-  };
+  // work and not the end of it. What that work is at any moment is the app's
+  // own business, so the app writes the sentence and this only shows it. A map
+  // of phase names lived here once, which meant one app's queue vocabulary was
+  // compiled into an extension every app is meant to share.
 
   const POLL_MS = 1500;
   // Roughly three minutes. A claim that has neither finished nor failed by
@@ -86,7 +80,7 @@
   // redirect URL it sends the buyer to. An absent or non-numeric value is
   // treated the same as "no marker" - this is what makes the fallback need no
   // code: visit the shop on your own, and .get() is null, full stop.
-  function readTrackId() {
+  function readItemId() {
     if (!config) return null;
     const raw = new URLSearchParams(location.hash.slice(1)).get(config.marker);
     if (raw === null) return null;
@@ -146,7 +140,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // "back to the wishlist"
+  // "back to the app"
   //
   // Two different things can happen when the buyer clicks this, and only the
   // background worker can tell them apart: it knows the app's own address,
@@ -158,9 +152,9 @@
   // ---------------------------------------------------------------------
 
   async function handleReturn() {
-    // Going back is one history step, and one step is the wishlist only
+    // Going back is one history step, and one step is the app's list only
     // while the buyer is still on the page they landed on. Qobuz is a
-    // single-page app (see readTrackId above), so browsing three items deep
+    // single-page app (see readItemId above), so browsing three items deep
     // never reloads the document and never changes document.referrer; going
     // back then lands on an intermediate store page rather than the list.
     //
@@ -176,7 +170,7 @@
     const res = await sendMessage({
       type: "app-return", profileId: config.profileId,
       referrer: document.referrer,
-      canGoBack: readTrackId() !== null,
+      canGoBack: readItemId() !== null,
     });
     // Nothing follows the call deliberately: it unloads this document, so
     // any state this function set afterwards could never be seen.
@@ -198,7 +192,7 @@
   // ever reaching a declaration placed further down: `let` would leave it in
   // the temporal dead zone for the whole life of the page, so the first hash
   // change on a shop with no app would throw instead of doing nothing.
-  let trackId = null;
+  let itemId = null;
 
   // A marker is `key=value` in the fragment, so a hash with no `=` in it
   // cannot be carrying one. Checked before anything else so that browsing a
@@ -210,9 +204,9 @@
     return;
   }
 
-  trackId = readTrackId();
+  itemId = readItemId();
 
-  if (trackId === null) {
+  if (itemId === null) {
     // Qobuz is a single-page app: the tab can be sitting on qobuz.com with
     // no marker at load and pick one up later purely via a hash change, with
     // no navigation and so no fresh content-script injection to catch it.
@@ -223,23 +217,23 @@
     return;
   }
 
-  showBanner(trackId);
+  showBanner(itemId);
 
   async function onHashChange() {
     // Once the bar is up it stays until the buyer dismisses or claims it;
     // it must not blink out because a later in-store click changed the
     // fragment again. This also means the listener only ever fires the
     // showBanner path once per page - after that it is a no-op forever.
-    if (trackId !== null) return;
+    if (itemId !== null) return;
     // A shop that is a single-page app rewrites its own fragment constantly,
     // so this is reached on pages that never had a marker and never will.
     // The config is fetched on the first hash that could carry one, and kept.
     if (config === null && location.hash.includes("=")) config = await loadConfig();
     if (config === null) return;
-    const id = readTrackId();
+    const id = readItemId();
     if (id === null) return;
-    trackId = id;
-    showBanner(trackId);
+    itemId = id;
+    showBanner(itemId);
   }
 
   // ---------------------------------------------------------------------
@@ -264,8 +258,8 @@
 
     const state = {
       phase: "loading", // loading -> ready -> claiming -> claimed | error
-      track: null, // {artist, title} once fetched; independent of phase
-      trackError: "",
+      item: null, // {title, subtitle} once fetched; independent of phase
+      itemError: "",
       message: "",
       jobId: null,
       job: null, // the last job row read back, once a claim is queued
@@ -307,7 +301,7 @@
 
     const meta = document.createElement("span");
     meta.className = "meta";
-    // The one region whose text changes on its own (track details arriving,
+    // The one region whose text changes on its own (item details arriving,
     // claim progress, an error) - aria-live is what makes a screen reader
     // announce that without the buyer needing to refocus anything.
     meta.setAttribute("aria-live", "polite");
@@ -348,7 +342,7 @@
     // ---------------------------------------------------------------------
     // the picker
     //
-    // Lives in the shadow root beside the bar rather than on the wishlist,
+    // Lives in the shadow root beside the bar rather than in the app,
     // because the reader is standing in the shop with the purchase in front
     // of them and sending them elsewhere to name it is the round trip this
     // whole feature exists to remove.
@@ -375,7 +369,7 @@
     const filter = document.createElement("input");
     filter.className = "modal__filter";
     filter.type = "search";
-    filter.setAttribute("placeholder", "Filter by title, artist or release");
+    filter.setAttribute("placeholder", "Filter your purchases");
     filter.setAttribute("aria-label", "Filter your purchases");
 
     const modalBody = document.createElement("div");
@@ -467,7 +461,7 @@
       // A refusal reached at the `match` phase means the store listed
       // purchases and none of them scored high enough. That is the one
       // failure a person can settle themselves, by pointing at the purchase
-      // on the wishlist, so the way back stops being an exit and becomes the
+      // in the app, so the way back stops being an exit and becomes the
       // fix. A refusal at `enumerate` found nothing to point at and gets no
       // such offer.
       const pickable = Boolean(refused && state.job.phase === "match");
@@ -511,7 +505,7 @@
     function metaText() {
       switch (state.phase) {
         case "loading":
-          return "Looking up this track.";
+          return "Looking up this item.";
         case "claiming":
           return "Queuing the claim.";
         case "claimed":
@@ -523,15 +517,15 @@
           return state.message;
         case "ready":
         default: {
-          const t = state.track;
-          if (t && typeof t.artist === "string" && typeof t.title === "string") {
-            return `${t.artist} · ${t.title}`;
+          const t = state.item;
+          if (t && typeof t.title === "string") {
+            return t.subtitle ? `${t.subtitle} · ${t.title}` : t.title;
           }
-          // The track lookup failing does not stop a claim from working -
+          // The item lookup failing does not stop a claim from working -
           // the claim only needs the id and store, both already known - so
           // this is informational, not a reason to block the buttons.
-          return state.trackError
-            ? `Couldn't load the track details: ${state.trackError}`
+          return state.itemError
+            ? `Couldn't load the details: ${state.itemError}`
             : "Ready to claim this purchase.";
         }
       }
@@ -546,7 +540,11 @@
       }
       if (job.state === "finished") return "Done. It is in your library.";
       if (job.state === "queued") return "Waiting for a free worker.";
-      return PHASE_TEXT[job.phase] || "Working on it.";
+      // phase_text is the app's own sentence for what it is doing now. A
+      // phase name on its own is queue vocabulary, so it is not shown: a
+      // reader mid-purchase learns nothing from the word "enumerate".
+      const said = job.phase_text;
+      return typeof said === "string" && said.trim() ? said : "Working on it.";
     }
 
     // Reads the job back until it reaches a state it will not leave. The app
@@ -589,8 +587,9 @@
     const PURCHASE_LIMIT = 200;
 
     function wanted() {
-      const t = state.track;
-      return t && t.artist && t.title ? `${t.artist} · ${t.title}` : "this track";
+      const t = state.item;
+      if (!t || !t.title) return "this item";
+      return t.subtitle ? `${t.subtitle} · ${t.title}` : t.title;
     }
 
     function setNote(text) {
@@ -648,11 +647,11 @@
     // matcher's own scoring is what this whole panel exists to overrule, so
     // scoring again here would be the same judgement in a smaller font.
     function rankByLikeness(purchases) {
-      const want = new Set([...words(state.track && state.track.artist),
-                            ...words(state.track && state.track.title)]);
+      const want = new Set([...words(state.item && state.item.subtitle),
+                            ...words(state.item && state.item.title)]);
       if (!want.size) return purchases.slice();
       const overlap = (p) => {
-        const has = new Set([...words(p.title), ...words(p.artist), ...words(p.release_title)]);
+        const has = new Set([...words(p.title), ...words(p.subtitle)]);
         let n = 0;
         for (const w of want) if (has.has(w)) n++;
         return n;
@@ -666,7 +665,7 @@
 
     function matchesFilter(p, query) {
       if (!query) return true;
-      const hay = `${p.title || ""} ${p.artist || ""} ${p.release_title || ""}`.toLowerCase();
+      const hay = `${p.title || ""} ${p.subtitle || ""}`.toLowerCase();
       return query.split(/\s+/).filter(Boolean).every((term) => hay.includes(term));
     }
 
@@ -708,7 +707,7 @@
         // Whatever the store gave, in the order a person scans it. A missing
         // field is left out rather than filled with a placeholder, so nothing
         // on screen is invented.
-        sub.textContent = [p.artist, p.release_title,
+        sub.textContent = [p.subtitle,
           p.purchased_at ? new Date(p.purchased_at * 1000).toLocaleDateString() : null]
           .filter(Boolean).join(" · ");
 
@@ -730,7 +729,7 @@
       setNote("Filing it.");
       const res = await sendMessage({
         type: "app-pick", profileId: config.profileId, itemId: id, store: storeId,
-        itemKey: picked.item_key, title: picked.title, artist: picked.artist,
+        itemKey: picked.item_key, title: picked.title, subtitle: picked.subtitle,
       });
       if (!res.ok) {
         setNote(res.error);
@@ -773,9 +772,9 @@
     async function loadTrack() {
       const res = await sendMessage({ type: "app-item", profileId: config.profileId, itemId: id });
       if (res.ok) {
-        state.track = res.item;
+        state.item = res.item;
       } else {
-        state.trackError = res.error;
+        state.itemError = res.error;
       }
       state.phase = "ready";
       render();

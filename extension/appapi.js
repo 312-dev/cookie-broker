@@ -7,12 +7,11 @@
 // service worker instead, bound by granted host permissions rather than by the
 // page's policy.
 //
-// This file knows no paths. It used to hold /api/track and friends as
-// constants, which meant the extension had one app's URL scheme compiled into
-// it and no second app could ever be connected. Those now come from the
-// profile, and the worker composes the address with apiUrl(). What is left
-// here is the part that is the same for everybody: a timeout, and turning
-// every failure mode into one sentence a reader can act on.
+// This file knows no paths. Every address comes from the installed profile and
+// is composed by the worker with apiUrl(), because a path compiled in here
+// would be one app's URL scheme compiled into an extension every app shares.
+// What is left is the part that is the same for everybody: a timeout, and
+// turning every failure mode into one sentence a reader can act on.
 
 const REQUEST_TIMEOUT_MS = 10000;
 
