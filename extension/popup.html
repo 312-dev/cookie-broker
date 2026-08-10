@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Cookie Broker</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 13px/1.45 ui-sans-serif, -apple-system, system-ui, sans-serif; margin: 0; padding: 14px; width: 300px; }
+      h1 { font-size: 13px; margin: 0 0 10px; opacity: .7; font-weight: 600; }
+      .site { border-top: 1px solid rgba(128,128,128,.28); padding: 9px 0; }
+      .site:first-of-type { border-top: 0; }
+      .name { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
+      .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; }
+      .ok { color: #1a7f37; } .err { color: #cf222e; } .out { color: #8a8a8a; } .idle { color: #8a8a8a; }
+      .msg { opacity: .75; margin-top: 3px; }
+      .meta { opacity: .5; font-size: 11px; margin-top: 3px; }
+      /* A sign-in offer sits inside a status row, so it reads as part of
+         that row rather than as another action bar. */
+      button.link { margin-top: 6px; padding: 3px 8px; font-size: 12px; }
+      .row { margin-top: 12px; }
+      button { font: inherit; padding: 5px 12px; border-radius: 6px; cursor: pointer;
+               border: 1px solid rgba(128,128,128,.45); background: transparent; color: inherit; }
+      pre { font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
+            word-break: break-all; margin: 10px 0 0; padding: 0; }
+      pre:empty { display: none; }
+      .good { color: #1a7f37; } .bad { color: #cf222e; }
+    </style>
+  </head>
+  <body>
+    <h1>Cookie Broker</h1>
+    <div id="sites"></div>
+    <div class="row">
+      <button id="sync">Sync now</button>
+      <button id="diag">Diagnose</button>
+      <span id="note"></span>
+    </div>
+    <pre id="diagout"></pre>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

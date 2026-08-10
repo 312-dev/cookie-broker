@@ -1,0 +1,6 @@
+# Never commit a jar, a flat cookie header, or a token.
+*_jar.json
+*_cookie.txt
+*.tmp
+.env
+__pycache__/

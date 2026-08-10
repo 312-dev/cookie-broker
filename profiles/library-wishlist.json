@@ -1,0 +1,29 @@
+{
+  "protocol": 1,
+  "id": "library-wishlist",
+  "name": "Library Wishlist",
+  "homepage": "https://github.com/312-dev/navidrome-wishlist",
+  "receiver": {
+    "ingest": "/auth/ingest/{site}",
+    "status": "/auth/status/{site}",
+    "auth": "bearer"
+  },
+  "sites": [
+    {
+      "id": "qobuz",
+      "label": "Qobuz",
+      "cookieUrl": "https://www.qobuz.com/",
+      "cookieDomain": "qobuz.com",
+      "requiredCookie": "qobuz-session",
+      "signInUrl": "https://www.qobuz.com/signin"
+    },
+    {
+      "id": "bandcamp",
+      "label": "Bandcamp",
+      "cookieUrl": "https://bandcamp.com/",
+      "cookieDomain": "bandcamp.com",
+      "requiredCookie": "identity",
+      "signInUrl": "https://bandcamp.com/login"
+    }
+  ]
+}

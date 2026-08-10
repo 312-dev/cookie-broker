@@ -1,0 +1,120 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Cookie Broker options</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        font: 13px/1.5 ui-sans-serif, -apple-system, system-ui, sans-serif;
+        margin: 0; padding: 20px; max-width: 620px;
+      }
+      h1 { font-size: 15px; margin: 0 0 4px; }
+      h2 { font-size: 13px; margin: 0 0 8px; }
+      p.lede { margin: 0 0 20px; opacity: .7; }
+      fieldset { border: 1px solid rgba(128,128,128,.35); border-radius: 8px; margin: 0 0 14px; padding: 12px 14px; }
+      legend { font-weight: 600; padding: 0 6px; }
+      label { display: block; margin: 10px 0 3px; font-weight: 500; }
+      input, textarea {
+        width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit;
+        border: 1px solid rgba(128,128,128,.45); border-radius: 5px;
+        background: transparent; color: inherit;
+      }
+      textarea { min-height: 120px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+      .hint { opacity: .6; font-size: 12px; margin-top: 3px; }
+      .row { display: flex; gap: 10px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+      button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid rgba(128,128,128,.45);
+               background: transparent; color: inherit; cursor: pointer; }
+      button.primary { background: #1a7f37; border-color: #1a7f37; color: #fff; }
+      button.danger { border-color: rgba(207,34,46,.5); color: #cf222e; }
+      button:disabled { opacity: .5; cursor: default; }
+      .note { margin-top: 10px; font-size: 12px; }
+      .note.bad { color: #cf222e; }
+      .note.good { color: #1a7f37; }
+      .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+      .tabs button[aria-selected="true"] { background: rgba(128,128,128,.18); font-weight: 600; }
+      [hidden] { display: none !important; }
+      .grant { margin: 8px 0 0; padding-left: 18px; }
+      .grant li { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+      .profile { border: 1px solid rgba(128,128,128,.3); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+      .profile h3 { font-size: 13px; margin: 0 0 2px; }
+      .profile .where { opacity: .6; font-size: 12px; word-break: break-all; }
+      .sites { margin: 6px 0 0; padding-left: 18px; opacity: .8; font-size: 12px; }
+      .empty { opacity: .65; }
+    </style>
+  </head>
+  <body>
+    <h1>Cookie Broker</h1>
+    <p class="lede">
+      Connect an app by installing the profile it publishes. Tokens are stored
+      in this browser profile only (<code>chrome.storage.local</code>) and are
+      never part of a profile document.
+    </p>
+
+    <fieldset>
+      <legend>Connect an app</legend>
+      <div class="tabs">
+        <button id="tab-address" aria-selected="true">By address</button>
+        <button id="tab-paste" aria-selected="false">Paste a profile</button>
+      </div>
+
+      <div id="pane-address">
+        <label for="address">Address of your app</label>
+        <input id="address" type="text" placeholder="wishlist.example.com" autocomplete="off" />
+        <p class="hint">
+          Its profile is read from <code>/.well-known/cookie-broker.json</code>.
+          You will be asked twice: once to let this extension contact the app,
+          and again for the sites the app turns out to want.
+        </p>
+      </div>
+
+      <div id="pane-paste" hidden>
+        <label for="paste">Profile JSON</label>
+        <textarea id="paste" spellcheck="false" placeholder='{ "protocol": 1, ... }'></textarea>
+        <p class="hint">For an app that does not publish one. See docs/PROTOCOL.md.</p>
+      </div>
+
+      <div class="row">
+        <button class="primary" id="load">Read profile</button>
+        <button id="cancel" hidden>Cancel</button>
+      </div>
+
+      <div id="preview" hidden>
+        <h2 id="preview-name"></h2>
+        <p class="where" id="preview-where"></p>
+        <p class="hint">Installing this asks Chrome for:</p>
+        <ul class="grant" id="preview-grants"></ul>
+        <label for="token">Token this app expects</label>
+        <input id="token" type="password" autocomplete="off" />
+        <p class="hint" id="token-hint"></p>
+        <div class="row">
+          <button class="primary" id="install">Install</button>
+        </div>
+      </div>
+
+      <p class="note" id="connect-note"></p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Installed</legend>
+      <div id="installed"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Library Wishlist banner</legend>
+      <p class="hint">
+        Separate from the profiles above: this is the address the store return
+        banner talks to. Leave blank unless you run that app.
+      </p>
+      <label for="app-baseUrl">App address</label>
+      <input id="app-baseUrl" type="text" autocomplete="off" />
+      <p class="hint" id="app-hint"></p>
+      <div class="row">
+        <button class="primary" id="save-app">Save</button>
+        <span id="app-saved"></span>
+      </div>
+    </fieldset>
+
+    <script type="module" src="options.js"></script>
+  </body>
+</html>

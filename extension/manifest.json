@@ -1,0 +1,50 @@
+{
+  "manifest_version": 3,
+  "name": "Cookie Broker",
+  "version": "2.0.0",
+  "description": "Mirrors your logged-in browser sessions, for sites you approve, to your own self-hosted apps. Seeds only; the app keeps the session alive.",
+  "permissions": [
+    "cookies",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.qobuz.com/*",
+        "https://*.bandcamp.com/*"
+      ],
+      "js": [
+        "content/banner.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": [
+        "content/present.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Cookie Broker"
+  },
+  "options_page": "options.html"
+}
