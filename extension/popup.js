@@ -40,7 +40,7 @@ async function render() {
   const sites = (res && res.sites) || [];
 
   if (!sites.length) {
-    host.append(el("p", "", "No apps connected. Open options to connect one."));
+    host.append(el("p", "empty", "No apps connected yet. Open settings to connect one."));
     return;
   }
 
@@ -74,7 +74,7 @@ async function render() {
     // state worth offering a sign-in for.
     const dead = code === "logged-out" || (code === "ok" && st.serverSession && st.serverSession !== "live");
     if (entry.canSignIn && dead) {
-      const button = el("button", "link", `Sign in to ${entry.label}`);
+      const button = el("button", "text signin", `Sign in to ${entry.label}`);
       button.addEventListener("click", async () => {
         button.disabled = true;
         const r = await chrome.runtime.sendMessage({ type: "signin", key: entry.key });
@@ -89,6 +89,16 @@ async function render() {
     host.append(box);
   }
 }
+
+// openOptionsPage rather than a link to options.html: it respects however the
+// options page is declared, and reuses an already-open one instead of stacking
+// a second copy every time the gear is clicked.
+document.getElementById("settings").addEventListener("click", () => {
+  chrome.runtime.openOptionsPage();
+  // A popup that stays open behind a newly focused tab is a popup the reader
+  // has to dismiss by hand.
+  window.close();
+});
 
 document.getElementById("sync").addEventListener("click", async () => {
   document.getElementById("note").textContent = "syncing...";

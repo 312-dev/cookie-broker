@@ -103,7 +103,8 @@ extension/          Chrome MV3, load unpacked
   content/banner.js the store return banner, injected on store pages
   content/present.js one attribute, so the app can tell the extension is here
   options.html/js   connect an app, manage installed profiles and their tokens
-  popup.html/js     per-site status, manual sync, diagnostics
+  popup.html/js     per-site status, manual sync, diagnostics, settings gear
+  ui.css            shared tokens. Chrome's own palette, light and dark
   icons/            generated, see tools/make-icons.py. Do not hand-edit
 profiles/           example profiles, for pasting or for copying into an app
 receiver/

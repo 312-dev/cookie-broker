@@ -1,0 +1,199 @@
+/* Shared chrome for the popup and the options page.
+ *
+ * The target is chrome://settings and chrome://extensions: an extension's own
+ * pages sit right next to those, and anything with its own opinion about type
+ * or colour reads as a foreign object bolted into the browser.
+ *
+ * What can and cannot be matched, stated plainly, because the difference is
+ * not obvious. Chrome gives an extension page NO way to read the browser
+ * theme: there is no chrome.theme, and a custom theme's colours are not
+ * exposed to us at all. What is available is prefers-color-scheme, which
+ * follows the same light/dark setting Chrome's own UI follows. So the tokens
+ * below are Google's Material palette at the values Chrome itself uses, and
+ * they flip on that media query. A user running a bright purple Chrome theme
+ * gets a page that matches Chrome's settings rather than their theme, which is
+ * the closest honest approximation available.
+ *
+ * Values are not invented. Light surface #ffffff on #f8f9fa, text #202124 on
+ * Grey 700 #5f6368, dividers #dadce0, Blue 600 #1a73e8. Dark flips to #202124
+ * page, #292a2d surface, #e8eaed text, Grey 500 #9aa0a6, and Blue 300 #8ab4f8,
+ * which carries dark text rather than white because a light blue fill with
+ * white on it fails contrast.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  --page: #f8f9fa;
+  --surface: #ffffff;
+  --surface-hover: #f1f3f4;
+  --text: #202124;
+  --text-dim: #5f6368;
+  --divider: #dadce0;
+  --primary: #1a73e8;
+  --primary-hover: #1b66c9;
+  --on-primary: #ffffff;
+  --danger: #d93025;
+  --success: #1e8e3e;
+  --warn: #9aa0a6;
+  --focus: rgba(26, 115, 232, .45);
+  --shadow: 0 1px 2px rgba(60, 64, 67, .3), 0 1px 3px 1px rgba(60, 64, 67, .15);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #202124;
+    --surface: #292a2d;
+    --surface-hover: #35363a;
+    --text: #e8eaed;
+    --text-dim: #9aa0a6;
+    --divider: #3c4043;
+    --primary: #8ab4f8;
+    --primary-hover: #a6c8fa;
+    /* Dark text on the light-blue fill. White on #8ab4f8 is unreadable. */
+    --on-primary: #202124;
+    --danger: #f28b82;
+    --success: #81c995;
+    --warn: #9aa0a6;
+    --focus: rgba(138, 180, 248, .5);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 1px 3px 1px rgba(0, 0, 0, .15);
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  /* Chrome's own stack. system-ui resolves to Segoe UI Variable on Windows,
+   * which is what the surrounding browser UI is actually drawn in. */
+  font: 13px/1.5 system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+h1 { font-size: 16px; font-weight: 500; margin: 0; }
+h2 { font-size: 13px; font-weight: 500; margin: 0 0 12px; }
+h3 { font-size: 13px; font-weight: 500; margin: 0 0 2px; }
+p { margin: 0; }
+
+a { color: var(--primary); }
+
+.dim { color: var(--text-dim); }
+
+/* --- surfaces ----------------------------------------------------------- */
+
+/* Chrome settings groups content into rounded cards on a tinted page. */
+.card {
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 16px 20px;
+  margin-bottom: 12px;
+  box-shadow: var(--shadow);
+}
+
+.card-title {
+  font-size: 13px;
+  font-weight: 500;
+  margin: 0 0 2px;
+}
+
+.card-sub {
+  color: var(--text-dim);
+  font-size: 12px;
+  margin: 0 0 14px;
+}
+
+/* --- controls ----------------------------------------------------------- */
+
+/* Pill buttons, as Chrome has drawn them since the 2023 refresh. */
+button {
+  font: inherit;
+  font-weight: 500;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 100px;
+  border: 1px solid var(--divider);
+  background: transparent;
+  color: var(--primary);
+  cursor: pointer;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+
+button:hover:not(:disabled) { background: var(--surface-hover); }
+button:disabled { opacity: .38; cursor: default; }
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+button.primary {
+  background: var(--primary);
+  border-color: transparent;
+  color: var(--on-primary);
+}
+button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+
+button.danger { color: var(--danger); }
+
+/* A text button: Chrome uses these for low-weight actions in a row. */
+button.text { border-color: transparent; padding: 0 12px; }
+
+label {
+  display: block;
+  margin: 14px 0 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-dim);
+}
+
+input, textarea {
+  width: 100%;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: 8px;
+}
+
+input:hover, textarea:hover { border-color: var(--text-dim); }
+
+textarea {
+  min-height: 120px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+.hint { color: var(--text-dim); font-size: 12px; margin-top: 6px; }
+
+.row { display: flex; gap: 8px; align-items: center; margin-top: 16px; flex-wrap: wrap; }
+
+/* --- messages ----------------------------------------------------------- */
+
+.note { margin-top: 12px; font-size: 12px; color: var(--text-dim); }
+.note.bad { color: var(--danger); }
+.note.good { color: var(--success); }
+
+[hidden] { display: none !important; }
+
+/* --- icon button -------------------------------------------------------- */
+
+/* Square, circular hover target, as in Chrome's own toolbars. */
+.icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+}
+
+.icon-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.icon-btn svg { width: 18px; height: 18px; fill: currentColor; display: block; }

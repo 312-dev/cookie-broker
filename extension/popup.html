@@ -3,38 +3,123 @@
   <head>
     <meta charset="utf-8" />
     <title>Cookie Broker</title>
+    <link rel="stylesheet" href="ui.css" />
     <style>
-      :root { color-scheme: light dark; }
-      body { font: 13px/1.45 ui-sans-serif, -apple-system, system-ui, sans-serif; margin: 0; padding: 14px; width: 300px; }
-      h1 { font-size: 13px; margin: 0 0 10px; opacity: .7; font-weight: 600; }
-      .site { border-top: 1px solid rgba(128,128,128,.28); padding: 9px 0; }
-      .site:first-of-type { border-top: 0; }
-      .name { display: flex; justify-content: space-between; align-items: center; font-weight: 600; }
-      .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid currentColor; }
-      .ok { color: #1a7f37; } .err { color: #cf222e; } .out { color: #8a8a8a; } .idle { color: #8a8a8a; }
-      .msg { opacity: .75; margin-top: 3px; }
-      .meta { opacity: .5; font-size: 11px; margin-top: 3px; }
-      /* A sign-in offer sits inside a status row, so it reads as part of
-         that row rather than as another action bar. */
-      button.link { margin-top: 6px; padding: 3px 8px; font-size: 12px; }
-      .row { margin-top: 12px; }
-      button { font: inherit; padding: 5px 12px; border-radius: 6px; cursor: pointer;
-               border: 1px solid rgba(128,128,128,.45); background: transparent; color: inherit; }
-      pre { font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
-            word-break: break-all; margin: 10px 0 0; padding: 0; }
-      pre:empty { display: none; }
-      .good { color: #1a7f37; } .bad { color: #cf222e; }
+      /* Chrome's own bubbles sit around 360-400px. Narrower crowds an
+         address; wider stops reading as a popup and starts reading as a
+         window. The popup is a surface in its own right, so it uses the card
+         colour edge to edge rather than the tinted page behind a card. */
+      body { width: 380px; background: var(--surface); }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 8px 10px 16px;
+        border-bottom: 1px solid var(--divider);
+      }
+      .brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+      .brand img { width: 20px; height: 20px; }
+      .brand span { font-size: 14px; font-weight: 500; }
+
+      .body { padding: 8px 16px 16px; }
+
+      /* One status row per binding. The divider does the separating, so rows
+         need no card of their own. */
+      .site { padding: 12px 0; border-bottom: 1px solid var(--divider); }
+      .site:last-child { border-bottom: none; }
+
+      .name {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-weight: 500;
+      }
+      .name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+      /* Chrome uses tinted pills for state, not saturated blocks. */
+      .pill {
+        flex: none;
+        font-size: 11px;
+        font-weight: 500;
+        padding: 2px 8px;
+        border-radius: 100px;
+        background: var(--surface-hover);
+        color: var(--text-dim);
+      }
+      .pill.ok  { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+      .pill.err { color: var(--danger);  background: color-mix(in srgb, var(--danger) 14%, transparent); }
+      .pill.out { color: var(--warn);    background: var(--surface-hover); }
+
+      .msg  { margin-top: 4px; }
+      .meta { margin-top: 4px; font-size: 11px; color: var(--text-dim); word-break: break-word; }
+
+      .empty { padding: 20px 0; color: var(--text-dim); text-align: center; }
+      .signin { margin-top: 8px; }
+
+      .actions { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+      #note { font-size: 12px; color: var(--text-dim); }
+
+      #diagout {
+        margin: 12px 0 0;
+        padding: 12px;
+        max-height: 260px;
+        overflow: auto;
+        background: var(--page);
+        border-radius: 8px;
+        font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.6;
+        white-space: pre-wrap;
+      }
+      #diagout:empty { display: none; }
+      #diagout .good { color: var(--success); }
+      #diagout .bad  { color: var(--danger); }
     </style>
   </head>
   <body>
-    <h1>Cookie Broker</h1>
-    <div id="sites"></div>
-    <div class="row">
-      <button id="sync">Sync now</button>
-      <button id="diag">Diagnose</button>
-      <span id="note"></span>
+    <div class="topbar">
+      <div class="brand">
+        <img src="icons/icon-32.png" alt="" />
+        <span>Cookie Broker</span>
+      </div>
+      <!-- Drawn from geometry rather than taken from an icon set, so there is
+           no third-party licence riding along with a single glyph. Eight teeth
+           on a ring; the hole is punched with fill-rule rather than painted in
+           a background colour, which would show as a coloured disc the moment
+           the surface behind it changed. -->
+      <button id="settings" class="icon-btn" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <g>
+            <rect x="10.8" y="1.9" width="2.4" height="4.8" rx="1.1" />
+            <rect x="10.8" y="1.9" width="2.4" height="4.8" rx="1.1" transform="rotate(45 12 12)" />
+            <rect x="10.8" y="1.9" width="2.4" height="4.8" rx="1.1" transform="rotate(90 12 12)" />
+            <rect x="10.8" y="1.9" width="2.4" height="4.8" rx="1.1" transform="rotate(135 12 12)" />
+            <rect x="10.8" y="1.9" width="2.4" height="4.8" rx="1.1" transform="rotate(180 12 12)" />
+            <rect x="10.8" y="1.9" width="2.4" height="4.8" rx="1.1" transform="rotate(225 12 12)" />
+            <rect x="10.8" y="1.9" width="2.4" height="4.8" rx="1.1" transform="rotate(270 12 12)" />
+            <rect x="10.8" y="1.9" width="2.4" height="4.8" rx="1.1" transform="rotate(315 12 12)" />
+          </g>
+          <path fill-rule="evenodd"
+                d="M4.6,12 a7.4,7.4 0 1,0 14.8,0 a7.4,7.4 0 1,0 -14.8,0 Z
+                   M8.7,12 a3.3,3.3 0 1,0 6.6,0 a3.3,3.3 0 1,0 -6.6,0 Z" />
+        </svg>
+      </button>
     </div>
-    <pre id="diagout"></pre>
+
+    <div class="body">
+      <div id="sites"></div>
+
+      <div class="actions">
+        <button class="primary" id="sync">Sync now</button>
+        <button class="text" id="diag">Diagnose</button>
+        <span id="note"></span>
+      </div>
+
+      <div id="diagout"></div>
+    </div>
+
     <script type="module" src="popup.js"></script>
   </body>
 </html>
