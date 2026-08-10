@@ -60,18 +60,20 @@ async function getStatus(binding) {
   return (await chrome.storage.local.get(key))[key] || {};
 }
 
-// Badge reflects the worst state across every binding, so a single glance
-// tells you whether anything needs attention. With nothing installed there is
-// nothing to report, and an empty badge says that better than "ok" would.
+// The badge marks trouble and says nothing otherwise.
+//
+// Working is the state this spends nearly all of its life in, so a badge for
+// it is a permanent decoration in a toolbar the reader is not looking at, and
+// a mark that is always present is a mark nobody reads. Everything below
+// therefore either needs attention or is blank: healthy, idle and
+// nothing-installed all show no badge, and the popup is where the difference
+// between them is spelled out.
 async function refreshBadge() {
   const bindings = await allBindings();
-  if (!bindings.length) {
-    await chrome.action.setBadgeText({ text: "" });
-    return;
-  }
-  const states = await Promise.all(bindings.map(getStatus));
-  let text = "ok";
-  let color = "#1a7f37";
+  const states = bindings.length ? await Promise.all(bindings.map(getStatus)) : [];
+
+  let text = "";
+  let color = "";
   if (states.some((s) => s.code === "error")) {
     text = "err";
     color = "#cf222e";
@@ -81,9 +83,8 @@ async function refreshBadge() {
   } else if (states.some((s) => s.code === "logged-out")) {
     text = "out";
     color = "#8a8a8a";
-  } else if (!states.some((s) => s.code === "ok")) {
-    text = "";
   }
+
   await chrome.action.setBadgeText({ text });
   if (text) await chrome.action.setBadgeBackgroundColor({ color });
 }

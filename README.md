@@ -104,10 +104,12 @@ extension/          Chrome MV3, load unpacked
   content/present.js one attribute, so the app can tell the extension is here
   options.html/js   connect an app, manage installed profiles and their tokens
   popup.html/js     per-site status, manual sync, diagnostics
+  icons/            generated, see tools/make-icons.py. Do not hand-edit
 profiles/           example profiles, for pasting or for copying into an app
 receiver/
   cookie_broker.py  SessionKeeper + Flask blueprint, stdlib only
 docs/PROTOCOL.md    the wire format. Everything an app needs to implement
+tools/make-icons.py redraws the icon at every size Chrome asks for. Stdlib only
 tests/              `node tests/<name>.test.mjs`, nothing to install
 ```
 
@@ -155,8 +157,11 @@ Design, constraints and the manual checks: `docs/store-return-banner.md`.
 Nothing is stored before both of those questions are answered, so a dismissed
 prompt leaves nothing behind.
 
-Badge: `ok` all synced, `out` logged out somewhere, `cfg` missing a token,
-`err` a push failed. Open the popup for the reason.
+The badge marks trouble and says nothing otherwise: `out` logged out
+somewhere, `cfg` missing a token, `err` a push failed. Working is the state
+this spends nearly all its life in, so it gets no badge at all; a mark that is
+always there is a mark nobody reads. Open the popup for the reason, and for the
+difference between healthy, idle and nothing-installed.
 
 ## Teaching it about a new app
 
