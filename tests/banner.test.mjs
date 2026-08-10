@@ -21,8 +21,21 @@ const SRC = readFileSync(
 // runTimers makes the setTimeout stub actually fire, which is what lets a
 // scenario drive the job poll. It is off by default so the scenarios that only
 // care about a timer having been scheduled stay in control of the clock.
-function makeContext({ hash, hostname, referrer = "", respond, runTimers = false }) {
-  const calls = { created: [], messages: [], listeners: [], timeouts: [], backCalls: 0 };
+const DEFAULT_BANNER_CONFIG = [{
+  profileId: "library-wishlist",
+  appName: "Library Wishlist",
+  marker: "lw",
+  stores: [
+    { id: "qobuz", label: "Qobuz", domain: "qobuz.com" },
+    { id: "bandcamp", label: "Bandcamp", domain: "bandcamp.com" },
+  ],
+}];
+
+function makeContext({
+  hash, hostname, referrer = "", respond, runTimers = false,
+  config = DEFAULT_BANNER_CONFIG,
+}) {
+  const calls = { created: [], messages: [], listeners: [], timeouts: [], backCalls: 0, storageReads: [] };
 
   const el = (tag) => {
     const node = {
@@ -112,6 +125,14 @@ function makeContext({ hash, hostname, referrer = "", respond, runTimers = false
     setTimeout: (fn, ms) => { calls.timeouts.push(ms); if (runTimers) setImmediate(fn); },
     CSSStyleSheet: class { replaceSync(css) { this.css = css; } },
     chrome: {
+      storage: {
+        local: {
+          get: async (key) => {
+            calls.storageReads.push(key);
+            return key === "banner:config" ? { "banner:config": config } : {};
+          },
+        },
+      },
       runtime: {
         sendMessage: async (msg) => { calls.messages.push(msg); return respond(msg); },
       },
@@ -136,6 +157,11 @@ const tick = () => new Promise((r) => setImmediate(r));
   await tick();
   check("no marker builds no DOM", calls.created.length === 0, `created=${calls.created.length}`);
   check("no marker sends no message", calls.messages.length === 0, `msgs=${calls.messages.length}`);
+  // A fragment with no `=` cannot hold `key=value`, so there is nothing to
+  // look up. Browsing a shop normally should cost the page nothing at all,
+  // and a storage read is the cheapest thing that would still be something.
+  check("no marker reads no configuration",
+    calls.storageReads.length === 0, JSON.stringify(calls.storageReads));
   check("no marker still listens for hashchange", calls.listeners.includes("hashchange"));
 }
 
@@ -144,13 +170,13 @@ const tick = () => new Promise((r) => setImmediate(r));
   const { sandbox, calls } = makeContext({
     hash: "#lw=97",
     hostname: "www.qobuz.com",
-    respond: () => ({ ok: true, track: { artist: "CHVRCHES", title: "Lies" } }),
+    respond: () => ({ ok: true, item: { artist: "CHVRCHES", title: "Lies" } }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
   check("marker builds the bar", calls.created.length > 0, `created=${calls.created.length}`);
   check("marker asks for the track",
-    calls.messages.some((m) => m.type === "lw-track" && m.trackId === 97),
+    calls.messages.some((m) => m.type === "app-item" && m.itemId === 97),
     JSON.stringify(calls.messages));
   const meta = calls.created.find((n) => n.className === "meta");
   check("track details reach the bar", meta && meta.textContent.includes("CHVRCHES"),
@@ -161,7 +187,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 {
   const { sandbox, calls } = makeContext({
     hash: "#lw=97", hostname: "www.qobuz.com",
-    respond: () => ({ ok: true, track: { artist: "A", title: "B" } }),
+    respond: () => ({ ok: true, item: { artist: "A", title: "B" } }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
@@ -179,26 +205,26 @@ const tick = () => new Promise((r) => setImmediate(r));
 {
   const { sandbox, calls } = makeContext({
     hash: "#player&lw=42", hostname: "www.qobuz.com",
-    respond: () => ({ ok: true, track: { artist: "A", title: "B" } }),
+    respond: () => ({ ok: true, item: { artist: "A", title: "B" } }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
   check("marker after another fragment key still parses",
-    calls.messages.some((m) => m.trackId === 42), JSON.stringify(calls.messages));
+    calls.messages.some((m) => m.itemId === 42), JSON.stringify(calls.messages));
 }
 
 // --- 4. the claim names the store it is standing on ------------------------
 {
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com",
-    respond: (m) => (m.type === "lw-claim" ? { ok: true, jobId: 3 } : { ok: true, track: {} }),
+    respond: (m) => (m.type === "app-claim" ? { ok: true, jobId: 3 } : { ok: true, item: {} }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
   const primary = calls.created.find((n) => n.className === "btn btn-primary");
   await primary.handlers.click();
   await tick();
-  const claim = calls.messages.find((m) => m.type === "lw-claim");
+  const claim = calls.messages.find((m) => m.type === "app-claim");
   check("claim names the store", claim && claim.store === "qobuz", JSON.stringify(claim));
 
   // A claimed purchase is the moment the buyer most wants to leave the shop,
@@ -223,9 +249,9 @@ const tick = () => new Promise((r) => setImmediate(r));
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", runTimers: true,
     respond: (m) => {
-      if (m.type === "lw-claim") return { ok: true, jobId: 6 };
-      if (m.type === "lw-job") return { ok: true, job: rows[Math.min(poll++, rows.length - 1)] };
-      return { ok: true, track: {} };
+      if (m.type === "app-claim") return { ok: true, jobId: 6 };
+      if (m.type === "app-job") return { ok: true, job: rows[Math.min(poll++, rows.length - 1)] };
+      return { ok: true, item: {} };
     },
   });
   vm.runInNewContext(SRC, sandbox);
@@ -235,7 +261,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   for (let i = 0; i < 8; i++) await tick();
 
   const meta = calls.created.find((n) => n.className === "meta");
-  const jobAsks = calls.messages.filter((m) => m.type === "lw-job");
+  const jobAsks = calls.messages.filter((m) => m.type === "app-job");
   check("the claim's job is followed", jobAsks.length >= 2 && jobAsks[0].jobId === 6,
     JSON.stringify(jobAsks));
   check("the refusal reaches the bar in the app's own words",
@@ -278,20 +304,20 @@ const tick = () => new Promise((r) => setImmediate(r));
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", runTimers: true,
     respond: (m) => {
-      if (m.type === "lw-claim") return { ok: true, jobId: 11 };
-      if (m.type === "lw-job") {
+      if (m.type === "app-claim") return { ok: true, jobId: 11 };
+      if (m.type === "app-job") {
         return { ok: true, job: { state: "failed", phase: "match",
                                   error: "Nothing in your Qobuz account scored high enough." } };
       }
-      if (m.type === "lw-purchases") {
+      if (m.type === "app-purchases") {
         return { ok: true, purchases: [
           { item_key: "k1", title: "Like a Stone", artist: "Audioslave" },
           { item_key: "k2", title: "Like a Stone", artist: "Audioslave",
             release_title: "Audioslave", purchased_at: 1600000000 },
         ] };
       }
-      if (m.type === "lw-pick") return { ok: true, jobId: 31 };
-      return { ok: true, track: {} };
+      if (m.type === "app-pick") return { ok: true, jobId: 31 };
+      return { ok: true, item: {} };
     },
   });
   vm.runInNewContext(SRC, sandbox);
@@ -307,8 +333,8 @@ const tick = () => new Promise((r) => setImmediate(r));
   await primary.handlers.click();
   await tick();
   check("opening the picker reads the account, not another claim",
-    calls.messages.some((m) => m.type === "lw-purchases" && m.store === "qobuz")
-      && calls.messages.filter((m) => m.type === "lw-claim").length === 1,
+    calls.messages.some((m) => m.type === "app-purchases" && m.store === "qobuz")
+      && calls.messages.filter((m) => m.type === "app-claim").length === 1,
     JSON.stringify(calls.messages.map((m) => m.type)));
 
   const items = calls.created.filter((n) => n.className === "modal__item");
@@ -326,9 +352,9 @@ const tick = () => new Promise((r) => setImmediate(r));
 
   await confirm.handlers.click();
   await tick();
-  const pick = calls.messages.find((m) => m.type === "lw-pick");
+  const pick = calls.messages.find((m) => m.type === "app-pick");
   check("the pick names the purchase the reader chose",
-    pick && pick.itemKey === "k2" && pick.store === "qobuz" && pick.trackId === 7,
+    pick && pick.itemKey === "k2" && pick.store === "qobuz" && pick.itemId === 7,
     JSON.stringify(pick));
 }
 
@@ -344,13 +370,13 @@ const tick = () => new Promise((r) => setImmediate(r));
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", runTimers: true,
     respond: (m) => {
-      if (m.type === "lw-track") return { ok: true, track: { artist: "Audioslave", title: "Like a Stone" } };
-      if (m.type === "lw-claim") return { ok: true, jobId: 41 };
-      if (m.type === "lw-job") {
+      if (m.type === "app-item") return { ok: true, item: { artist: "Audioslave", title: "Like a Stone" } };
+      if (m.type === "app-claim") return { ok: true, jobId: 41 };
+      if (m.type === "app-job") {
         return { ok: true, job: { state: "failed", phase: "match", error: "No close enough match." } };
       }
-      if (m.type === "lw-purchases") return { ok: true, purchases: many, hiddenOwned: 3 };
-      return { ok: true, track: {} };
+      if (m.type === "app-purchases") return { ok: true, purchases: many, hiddenOwned: 3 };
+      return { ok: true, item: {} };
     },
   });
   vm.runInNewContext(SRC, sandbox);
@@ -394,9 +420,9 @@ const tick = () => new Promise((r) => setImmediate(r));
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", runTimers: true,
     respond: (m) => {
-      if (m.type === "lw-claim") return { ok: true, jobId: 9 };
-      if (m.type === "lw-job") return { ok: true, job: { state: "running", phase: "download" } };
-      return { ok: true, track: {} };
+      if (m.type === "app-claim") return { ok: true, jobId: 9 };
+      if (m.type === "app-job") return { ok: true, job: { state: "running", phase: "download" } };
+      return { ok: true, item: {} };
     },
   });
   vm.runInNewContext(SRC, sandbox);
@@ -423,14 +449,14 @@ const tick = () => new Promise((r) => setImmediate(r));
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", runTimers: true,
     respond: (m) => {
-      if (m.type === "lw-claim") return { ok: true, jobId: 21 };
-      if (m.type === "lw-job") {
+      if (m.type === "app-claim") return { ok: true, jobId: 21 };
+      if (m.type === "app-job") {
         return { ok: true, job: { state: "failed", phase: "session",
                                   error_code: "signed_out",
                                   error: "Qobuz session is not signed in" } };
       }
       if (m.type === "signin") return { ok: true, tabId: 99 };
-      return { ok: true, track: {} };
+      return { ok: true, item: {} };
     },
   });
   vm.runInNewContext(SRC, sandbox);
@@ -444,26 +470,64 @@ const tick = () => new Promise((r) => setImmediate(r));
   await primary.handlers.click();
   await tick();
   check("pressing it asks the worker for the sign-in page, not another claim",
-    calls.messages.some((m) => m.type === "signin" && m.siteId === "qobuz")
-      && calls.messages.filter((m) => m.type === "lw-claim").length === 1,
+    calls.messages.some((m) => m.type === "signin" && m.key === "library-wishlist/qobuz")
+      && calls.messages.filter((m) => m.type === "app-claim").length === 1,
     JSON.stringify(calls.messages.map((m) => m.type)));
   check("and then it becomes the retry, since only they know it worked",
     primary.textContent === "Try again", primary.textContent);
 }
 
 // --- 5. a lookalike hostname is not a store -------------------------------
+//
+// notqobuz.com.evil.example ends with "qobuz.com" as a plain substring, and is
+// exactly the host that would be registered to try it. The configured domain
+// has to match the hostname outright or on a dot boundary.
+//
+// This used to build a bar and then decline to claim from it. It now refuses
+// earlier: with no configured shop for the host there is nothing to draw, so
+// the check is that the page is left completely alone, which is a stronger
+// statement than the one it replaced.
 {
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "notqobuz.com.evil.example",
-    respond: () => ({ ok: true, track: {} }),
+    respond: () => ({ ok: true, item: {} }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
-  const primary = calls.created.find((n) => n.className === "btn btn-primary");
-  await primary.handlers.click();
-  await tick();
+  check("lookalike host builds no bar", calls.created.length === 0, `created=${calls.created.length}`);
   check("lookalike host sends no claim",
-    !calls.messages.some((m) => m.type === "lw-claim"), JSON.stringify(calls.messages));
+    !calls.messages.some((m) => m.type === "app-claim"), JSON.stringify(calls.messages));
+  check("lookalike host does not even ask the app about the item",
+    calls.messages.length === 0, JSON.stringify(calls.messages));
+}
+
+// --- 5b. a shop a profile does not name is left alone ----------------------
+//
+// The same refusal, arrived at differently: the host is a real shop, but no
+// installed profile asked for it. Nothing about the page changes.
+{
+  const { sandbox, calls } = makeContext({
+    hash: "#lw=7", hostname: "www.deezer.com",
+    respond: () => ({ ok: true, item: {} }),
+  });
+  vm.runInNewContext(SRC, sandbox);
+  await tick();
+  check("an unconfigured shop builds no bar", calls.created.length === 0, `created=${calls.created.length}`);
+  check("an unconfigured shop still watches for a marker arriving later",
+    calls.listeners.includes("hashchange"));
+}
+
+// --- 5c. with no app connected at all, the extension is invisible ----------
+{
+  const { sandbox, calls } = makeContext({
+    hash: "#lw=7", hostname: "www.qobuz.com", config: [],
+    respond: () => ({ ok: true, item: {} }),
+  });
+  vm.runInNewContext(SRC, sandbox);
+  await tick();
+  check("no connected app means no bar", calls.created.length === 0, `created=${calls.created.length}`);
+  check("no connected app means no traffic", calls.messages.length === 0,
+    JSON.stringify(calls.messages));
 }
 
 // --- 6. a dead service worker is explained, not swallowed ------------------
@@ -483,7 +547,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 {
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", referrer: "http://localhost:5173/",
-    respond: (m) => (m.type === "lw-return" ? { ok: true, action: "back" } : { ok: true, track: {} }),
+    respond: (m) => (m.type === "app-return" ? { ok: true, action: "back" } : { ok: true, item: {} }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
@@ -491,10 +555,10 @@ const tick = () => new Promise((r) => setImmediate(r));
   returnBtn.handlers.click();
   await tick();
   check("the return message carries the referrer",
-    calls.messages.some((m) => m.type === "lw-return" && m.referrer === "http://localhost:5173/"),
+    calls.messages.some((m) => m.type === "app-return" && m.referrer === "http://localhost:5173/"),
     JSON.stringify(calls.messages));
   check("the return message says whether going back is still an option",
-    calls.messages.some((m) => m.type === "lw-return" && m.canGoBack === true),
+    calls.messages.some((m) => m.type === "app-return" && m.canGoBack === true),
     JSON.stringify(calls.messages));
 }
 
@@ -502,7 +566,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 {
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", referrer: "http://localhost:5173/",
-    respond: (m) => (m.type === "lw-return" ? { ok: true, action: "back" } : { ok: true, track: {} }),
+    respond: (m) => (m.type === "app-return" ? { ok: true, action: "back" } : { ok: true, item: {} }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
@@ -516,7 +580,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 {
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", referrer: "http://localhost:5173/",
-    respond: (m) => (m.type === "lw-return" ? { ok: true, action: "focused" } : { ok: true, track: {} }),
+    respond: (m) => (m.type === "app-return" ? { ok: true, action: "focused" } : { ok: true, item: {} }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
@@ -535,9 +599,9 @@ const tick = () => new Promise((r) => setImmediate(r));
     // table when the caller says it cannot, whatever the referrer says.
     // Answering "opened" distinctly is how this proves the tab path really
     // ran, rather than only that history.back() did not.
-    respond: (m) => (m.type === "lw-return"
+    respond: (m) => (m.type === "app-return"
       ? { ok: true, action: m.canGoBack === false ? "opened" : "back" }
-      : { ok: true, track: {} }),
+      : { ok: true, item: {} }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();
@@ -548,7 +612,7 @@ const tick = () => new Promise((r) => setImmediate(r));
   const returnBtn = calls.created.find((n) => n.className === "btn btn-return");
   returnBtn.handlers.click();
   await tick();
-  const returns = calls.messages.filter((m) => m.type === "lw-return");
+  const returns = calls.messages.filter((m) => m.type === "app-return");
   check("marker gone: no history.back() even though the referrer still matches",
     calls.backCalls === 0, `backCalls=${calls.backCalls}`);
   check("marker gone: says so rather than misreporting the referrer",
@@ -561,9 +625,9 @@ const tick = () => new Promise((r) => setImmediate(r));
 {
   const { sandbox, calls } = makeContext({
     hash: "#lw=7", hostname: "www.qobuz.com", referrer: "http://localhost:5173/",
-    respond: (m) => (m.type === "lw-return"
+    respond: (m) => (m.type === "app-return"
       ? { ok: false, error: "No wishlist address is configured." }
-      : { ok: true, track: {} }),
+      : { ok: true, item: {} }),
   });
   vm.runInNewContext(SRC, sandbox);
   await tick();

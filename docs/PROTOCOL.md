@@ -79,6 +79,7 @@ shows them what it asks for, and asks Chrome for the matching permissions.
 | `sites[].cookieDomain` | yes | The domain the session cookie belongs to. `cookieUrl` must be part of it. |
 | `sites[].requiredCookie` | yes | Absent from the jar means signed out, and nothing is pushed. |
 | `sites[].signInUrl` | no | `https`, and must be part of `cookieDomain`. Offered when a session has died. |
+| `integration` | no | One named in-page capability. See below. Omit if you want no bar on a shop's page. |
 
 **Leave `receiver.base` out.** When the profile is fetched, the address it came
 from is the address it describes, so writing it into the document only makes it
@@ -196,8 +197,66 @@ survive. Adding an optional field is not that: unknown fields are dropped, so
 an older extension reading a newer profile keeps working with the parts it
 understands, and a newer extension reading an older profile gets the defaults.
 
-## Not covered by version 1
+## In-page integration
 
-The store return banner, which puts a bar on a shop's page after a purchase, is
-a separate feature of this extension rather than part of this protocol. It is
-specific to one app today and is configured on the options page.
+An app may ask for one named in-page capability. Version 1 implements
+`purchase-return`: a bar on a shop's page after a purchase, showing the item the
+buyer was sent to buy, offering to file it, and offering a way back to the list.
+
+```json
+"integration": {
+  "capability": "purchase-return",
+  "marker": "lw",
+  "sites": ["qobuz", "bandcamp"],
+  "api": {
+    "item": "/api/track/{id}",
+    "job": "/api/jobs/{id}",
+    "claim": "/api/claim/{id}",
+    "pick": "/api/claim/{id}/pick",
+    "purchases": "/api/purchases/{store}"
+  }
+}
+```
+
+Send a buyer to `https://www.qobuz.com/...#lw=42` and the bar appears with item
+42 on it. Without the extension the fragment is inert and your existing flow is
+unchanged, so nothing has to be conditional on whether it is installed.
+
+| Field | Meaning |
+|---|---|
+| `capability` | `purchase-return`. A name, not a description. Anything else is refused. |
+| `marker` | The fragment key carrying your item id. Lower-case, digits, dashes, 16 max. |
+| `sites` | Which of your `sites` get the bar. Each must be one you declared. |
+| `api.item` | `GET`, `{id}`. Returns `{artist, title}` to show on the bar. |
+| `api.job` | `GET`, `{id}`. Returns `{state, phase, error, error_code}`, polled until terminal. |
+| `api.claim` | `POST`, `{id}`. Body `{store}`. Returns `{job_id}`. |
+| `api.pick` | `POST`, `{id}`. Body `{store, item_key, title, artist}`. Returns `{job_id}`. |
+| `api.purchases` | `GET`, `{store}`. Returns `{purchases, hidden}` for the hand-picker. |
+
+`purchases` answers `409` with `{"error": "..."}` when your copy of the shop
+session has died. That sentence is shown to the reader as-is, because "you own
+nothing" and "we cannot see your account" look identical otherwise. `hidden` is
+how many you left out because they are already filed; send it always, zero
+included, so a reader can tell "none hidden" from "an older build".
+
+### What an integration cannot do
+
+A profile supplies configuration. It never supplies behaviour.
+
+- **No code, markup, styling or selectors.** The extension owns everything that
+  is drawn and every request that is made. A document that could describe its
+  own in-page interactions would be a userscript manager running inside
+  something that can read `HttpOnly` cookies for a list of sites.
+- **`capability` is chosen from a list, not defined.** A name this build does
+  not implement is refused by name. If you need a different in-page flow, that
+  is a new capability in a later version of this protocol, not something a
+  profile can express.
+- **`sites` may only name shops the profile already declares.** The permission
+  to run on a shop's pages comes from that shop being in your `sites` list and
+  being granted. Naming one you did not declare is asking to run somewhere
+  nobody agreed to, and is refused.
+- **Every `api` path is a path on your own receiver**, with one fixed
+  placeholder each.
+
+The extension registers its content scripts at runtime from your profile, so
+none of this needs a manifest edit and no shop is hard-coded anywhere.

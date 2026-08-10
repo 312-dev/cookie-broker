@@ -116,28 +116,24 @@ tests/              `node tests/<name>.test.mjs`, nothing to install
 
 ## The store return banner
 
-The second thing this extension does, unrelated to pushing jars. Library
-Wishlist marks the store URL it sends a buyer to with `#lw=<track_id>`, and a
-content script on Qobuz and Bandcamp reads that back and puts a bar at the top
-of the page: the track being bought, **I bought it**, and a way back to the
-list. Without the extension the marker is inert and the old flow is unchanged.
+The second thing this extension does, unrelated to pushing jars, and asked for
+by the app rather than configured here. An app that declares the
+`purchase-return` capability in its profile gets a bar on the shops it names:
+mark the URL you send a buyer to with `#<marker>=<id>` and the bar shows that
+item, an **I bought it** button, and a way back to the list. Without the
+extension the marker is inert and the old flow is unchanged.
 
 It also stamps the app's own pages with one attribute, which is how the app
 knows to send a Buy click to this tab rather than a new one. That is what makes
-the return trip worth taking: going back is then ordinary history navigation,
-so the browser hands back the list exactly as it was, scroll position and typed
+the return trip worth taking: going back is then ordinary history navigation, so
+the browser hands back the list exactly as it was, scroll position and typed
 filter included.
 
-Set the app's address in Options, in the banner's own section rather than
-through a profile: which shop a purchase came from and which app to hand it
-back to are different questions from which sessions to mirror.
-
-One rough edge, stated rather than hidden. The banner recognises the app's own
-pages through a `content_scripts` entry, and those `matches` are fixed at
-package time like all content scripts, so they cover `localhost` only. Serving
-the app anywhere else means adding that origin to the `present.js` entry in
-`manifest.json` by hand. Only the return-to-the-list shortcut depends on it;
-session mirroring does not, and needs no manifest edit at all.
+Nothing about it is configured in the extension, and nothing about it needs a
+manifest edit. The profile says which shops, which marker and which paths; the
+content scripts are registered at runtime from that. What the profile may not do
+is say what is drawn or what is called, which is the line the whole design rests
+on and is spelled out in `docs/PROTOCOL.md`.
 
 Design, constraints and the manual checks: `docs/store-return-banner.md`.
 

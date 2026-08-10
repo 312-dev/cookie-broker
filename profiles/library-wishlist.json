@@ -25,5 +25,20 @@
       "requiredCookie": "identity",
       "signInUrl": "https://bandcamp.com/login"
     }
-  ]
+  ],
+  "integration": {
+    "capability": "purchase-return",
+    "marker": "lw",
+    "sites": [
+      "qobuz",
+      "bandcamp"
+    ],
+    "api": {
+      "item": "/api/track/{id}",
+      "job": "/api/jobs/{id}",
+      "claim": "/api/claim/{id}",
+      "pick": "/api/claim/{id}/pick",
+      "purchases": "/api/purchases/{store}"
+    }
+  }
 }

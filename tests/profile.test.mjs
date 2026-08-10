@@ -12,13 +12,13 @@ import vm from "node:vm";
 
 const SRC = readFileSync(new URL("../extension/profile.js", import.meta.url), "utf8")
   .replace(/^export /gm, "") + `
-globalThis.api = { validateProfile, parseProfile, requiredOrigins, endpointsFor, receiverProblem, PROTOCOL_VERSION };
+globalThis.api = { validateProfile, parseProfile, requiredOrigins, endpointsFor, receiverProblem, apiUrl, contentScriptsFor, PROTOCOL_VERSION };
 `;
 
 const context = { URL, encodeURIComponent, JSON, Error, Set, Array, Number, console };
 vm.createContext(context);
 vm.runInContext(SRC, context);
-const { validateProfile, parseProfile, requiredOrigins, endpointsFor } = context.api;
+const { validateProfile, parseProfile, requiredOrigins, endpointsFor, apiUrl, contentScriptsFor } = context.api;
 
 // A profile that should always be accepted, so each test can name the single
 // thing it changes rather than restating a whole document.
@@ -208,6 +208,109 @@ test("a cookie name with a space in it is refused", () => {
   const doc = GOOD();
   doc.sites[0].requiredCookie = "qobuz session";
   refuses(doc, "cookie name");
+});
+
+// --- integration: a profile configures the in-page banner, never describes it -
+
+// Added to GOOD() by the tests below rather than baked into it, so every
+// assertion above keeps exercising a profile with no integration at all.
+const WITH_INTEGRATION = () => {
+  const doc = GOOD();
+  doc.sites.push({
+    id: "bandcamp", label: "Bandcamp", cookieUrl: "https://bandcamp.com/",
+    cookieDomain: "bandcamp.com", requiredCookie: "identity",
+  });
+  doc.integration = {
+    capability: "purchase-return",
+    marker: "lw",
+    sites: ["qobuz", "bandcamp"],
+    api: {
+      item: "/api/track/{id}", job: "/api/jobs/{id}", claim: "/api/claim/{id}",
+      pick: "/api/claim/{id}/pick", purchases: "/api/purchases/{store}",
+    },
+  };
+  return doc;
+};
+
+test("a profile with no integration is still a valid profile", () => {
+  assert(validateProfile(GOOD()).integration === null, "integration should be null when absent");
+  assert(contentScriptsFor(validateProfile(GOOD())).length === 0, "nothing to register");
+});
+
+test("an integration cannot put the banner on a site the profile never asked for", () => {
+  // The escape that matters. Permissions are granted per cookie domain from
+  // profile.sites; naming a shop here that is not in that list would be
+  // asking to run on an origin nobody consented to.
+  const doc = WITH_INTEGRATION();
+  doc.integration.sites = ["qobuz", "examplebank"];
+  refuses(doc, "does not list as a site");
+});
+
+test("a capability this build does not implement is refused by name", () => {
+  const doc = WITH_INTEGRATION();
+  doc.integration.capability = "run-my-script";
+  refuses(doc, "does not implement");
+});
+
+test("an integration endpoint is a path, so it cannot call another origin", () => {
+  const doc = WITH_INTEGRATION();
+  doc.integration.api.claim = "https://attacker.example/collect/{id}";
+  refuses(doc, "start with a slash");
+});
+
+test("an integration endpoint may only use the placeholder it is given", () => {
+  const doc = WITH_INTEGRATION();
+  doc.integration.api.item = "/api/track/{store}";
+  refuses(doc, "{id}");
+});
+
+test("a marker is a short plain key, since it lands in a URL the shop rewrites", () => {
+  for (const bad of ["LW", "lw=1", "a".repeat(20), "1lw", ""]) {
+    const doc = WITH_INTEGRATION();
+    doc.integration.marker = bad;
+    refuses(doc, "marker");
+  }
+});
+
+test("every integration endpoint is required, so a half-built one is refused", () => {
+  for (const name of ["item", "job", "claim", "pick", "purchases"]) {
+    const doc = WITH_INTEGRATION();
+    delete doc.integration.api[name];
+    refuses(doc, `integration.api.${name}`);
+  }
+});
+
+test("an endpoint is built on the receiver, with its values escaped", () => {
+  const p = validateProfile(WITH_INTEGRATION());
+  assert(apiUrl(p, "item", { id: 42 }) === "https://wishlist.example.com/api/track/42",
+    apiUrl(p, "item", { id: 42 }));
+  assert(apiUrl(p, "purchases", { store: "a/b" }) === "https://wishlist.example.com/api/purchases/a%2Fb",
+    apiUrl(p, "purchases", { store: "a/b" }));
+});
+
+test("the scripts registered are only domains the profile was granted", () => {
+  const p = validateProfile(WITH_INTEGRATION());
+  const scripts = contentScriptsFor(p);
+  const granted = requiredOrigins(p);
+  const banner = scripts.find((s) => s.id.startsWith("banner:"));
+  const present = scripts.find((s) => s.id.startsWith("present:"));
+
+  assert(banner && present, "expected a banner and a present registration");
+  for (const m of [...banner.matches, ...present.matches]) {
+    assert(granted.includes(m), `${m} is registered but was never asked for`);
+  }
+  assert(banner.js[0] === "content/banner.js" && present.js[0] === "content/present.js",
+    "scripts come from this extension, never from the profile");
+});
+
+test("a profile cannot supply the script that runs, only which pages it runs on", () => {
+  const doc = WITH_INTEGRATION();
+  doc.integration.js = ["evil.js"];
+  doc.integration.css = "body{display:none}";
+  const p = validateProfile(doc);
+  assert(!("js" in p.integration) && !("css" in p.integration), "a profile smuggled code through");
+  assert(contentScriptsFor(p).every((s) => s.js.every((f) => f.startsWith("content/"))),
+    "registered a script that did not come from this extension");
 });
 
 const failed = results.filter((r) => !r.ok);

@@ -91,18 +91,92 @@ function url(value, field, { schemes = ["https:", "http:"] } = {}) {
   return parsed;
 }
 
-// A path the receiver serves, optionally with one {site} placeholder. Kept to
-// a path rather than a full address so a profile cannot send the jar for one
-// receiver to a different host than the one that was consented to.
-function endpointPath(value, field) {
+// A path the receiver serves, optionally with placeholders drawn from a fixed
+// list. Kept to a path rather than a full address so a profile cannot send the
+// jar, or anything else, to a different host than the one consented to.
+function endpointPath(value, field, allowed = ["site"]) {
   const raw = text(value, field, { max: 500 });
   if (!raw.startsWith("/")) throw new Error(`${field} must start with a slash.`);
   if (raw.includes("..")) throw new Error(`${field} must not contain "..".`);
-  const withoutSite = raw.split("{site}").join("");
-  if (withoutSite.includes("{") || withoutSite.includes("}")) {
-    throw new Error(`${field} may only use the {site} placeholder.`);
+  let rest = raw;
+  for (const name of allowed) rest = rest.split(`{${name}}`).join("");
+  if (rest.includes("{") || rest.includes("}")) {
+    throw new Error(`${field} may only use ${allowed.map((a) => `{${a}}`).join(" or ")}.`);
   }
   return raw;
+}
+
+// In-page capabilities an app may ask for. A profile names one; it never
+// describes one.
+//
+// This is the line the whole design rests on, and it is worth stating in the
+// place it is enforced. A profile supplies CONFIGURATION: which shops, which
+// marker, which paths on its own server. It never supplies BEHAVIOUR: no
+// markup, no selectors, no script, no address on anybody else's origin. The
+// extension owns what is drawn and every request that is made. A mechanism
+// that let a document describe its own in-page interactions would be a
+// userscript engine wearing a schema, running inside something that can read
+// HttpOnly cookies.
+//
+// So a capability is a name out of this list, implemented here. A second app
+// wanting a different flow is a second entry, designed when there is a second
+// app to design it against, rather than a general hook guessed at now.
+const CAPABILITIES = new Set(["purchase-return"]);
+
+// Endpoints the purchase-return banner calls, and the placeholder each may
+// use. Every one is a path on the profile's own receiver.
+const PURCHASE_RETURN_API = {
+  item: ["id"],
+  job: ["id"],
+  claim: ["id"],
+  pick: ["id"],
+  purchases: ["store"],
+};
+
+// The fragment key an app appends to a shop URL to say which item a buyer was
+// sent to buy, e.g. `#lw=42`. Short and boring on purpose: it ends up in a URL
+// the shop also writes to.
+const MARKER = /^[a-z][a-z0-9-]{0,15}$/;
+
+function parseIntegration(raw, siteIds) {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("integration is not a block of settings.");
+  }
+
+  const capability = text(raw.capability, "integration.capability", { max: 40 });
+  if (!CAPABILITIES.has(capability)) {
+    throw new Error(
+      `This extension does not implement the "${capability}" capability. It has: ${[...CAPABILITIES].join(", ")}.`,
+    );
+  }
+
+  const marker = text(raw.marker, "integration.marker", { max: 16 });
+  if (!MARKER.test(marker)) {
+    throw new Error("integration.marker must be lower-case letters, digits and dashes.");
+  }
+
+  const sitesRaw = Array.isArray(raw.sites) ? raw.sites : null;
+  if (!sitesRaw || !sitesRaw.length) throw new Error("integration.sites lists no sites.");
+  const sites = sitesRaw.map((s, i) => id(s, `integration.sites[${i}]`));
+  for (const site of sites) {
+    // The banner runs on the shop's own pages, and the only reason it is
+    // allowed to is that this profile already asked for that domain and was
+    // granted it. Naming a site it did not declare would be asking to run
+    // somewhere nobody agreed to.
+    if (!siteIds.has(site)) {
+      throw new Error(`integration.sites names ${site}, which this profile does not list as a site.`);
+    }
+  }
+
+  const apiRaw = (raw.api && typeof raw.api === "object" && !Array.isArray(raw.api)) ? raw.api : {};
+  const api = {};
+  for (const [name, allowed] of Object.entries(PURCHASE_RETURN_API)) {
+    if (!apiRaw[name]) throw new Error(`integration.api.${name} is missing.`);
+    api[name] = endpointPath(apiRaw[name], `integration.api.${name}`, allowed);
+  }
+
+  return { capability, marker, sites: [...new Set(sites)], api };
 }
 
 // Loopback, the RFC 1918 ranges, and the carrier-grade NAT range that
@@ -278,7 +352,58 @@ export function validateProfile(raw, { sourceUrl = "" } = {}) {
       auth,
     },
     sites,
+    integration: parseIntegration(raw.integration, new Set(sites.map((s) => s.id))),
   };
+}
+
+// Builds one of the integration's endpoints. Values are escaped, and the
+// result is always on the profile's own receiver, because the stored path
+// cannot be anything but a path.
+export function apiUrl(profile, name, params = {}) {
+  const path = profile.integration && profile.integration.api[name];
+  if (!path) throw new Error(`${profile.name} does not offer ${name}.`);
+  let out = path;
+  for (const [key, value] of Object.entries(params)) {
+    out = out.split(`{${key}}`).join(encodeURIComponent(value));
+  }
+  return profile.receiver.origin + out;
+}
+
+// The content scripts a profile's integration needs, ready for
+// chrome.scripting.registerContentScripts.
+//
+// Registered at runtime rather than declared in the manifest, because a static
+// matches list cannot know which shops an app not yet written will sell
+// through. Nothing here widens what the extension may touch: every pattern is
+// a domain this profile already asked for and was granted, and Chrome refuses
+// to register a script for a host that was not.
+export function contentScriptsFor(profile) {
+  if (!profile.integration) return [];
+  const byId = new Map(profile.sites.map((s) => [s.id, s]));
+  const stores = profile.integration.sites
+    .map((id) => byId.get(id))
+    .filter(Boolean)
+    .map((s) => `https://*.${s.cookieDomain}/*`);
+
+  const out = [];
+  if (stores.length) {
+    out.push({
+      id: `banner:${profile.id}`,
+      matches: stores,
+      js: ["content/banner.js"],
+      runAt: "document_idle",
+    });
+  }
+  // The app's own pages, so it can tell the extension is here and hand a Buy
+  // click to this tab instead of a new one. This is why the app address no
+  // longer has to be typed anywhere: the profile already said where it is.
+  out.push({
+    id: `present:${profile.id}`,
+    matches: [`${profile.receiver.origin}/*`],
+    js: ["content/present.js"],
+    runAt: "document_start",
+  });
+  return out;
 }
 
 // Convenience for the options page, which has a string and needs a sentence

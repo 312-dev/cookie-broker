@@ -12,7 +12,6 @@ import {
   normaliseAddress, fetchProfile, saveProfile, listProfiles, removeProfile,
   getToken, setToken, hasPermissions, requestPermissions, WELL_KNOWN_PATH,
 } from "./registry.js";
-import { DEFAULT_BASE_URL, getAppBaseUrl } from "./appapi.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -250,25 +249,4 @@ async function renderInstalled() {
   }
 }
 
-// ---------------------------------------------------------------------------
-// the banner's app address
-// ---------------------------------------------------------------------------
-
-async function renderApp() {
-  const stored = (await chrome.storage.local.get("config:app"))["config:app"] || {};
-  $("app-baseUrl").value = stored.baseUrl || "";
-  $("app-hint").textContent = `Leave blank for ${DEFAULT_BASE_URL}. Must be inside the extension's permissions.`;
-}
-
-$("save-app").addEventListener("click", async () => {
-  const raw = ($("app-baseUrl").value || "").trim().replace(/\/+$/, "");
-  if (raw) {
-    await chrome.storage.local.set({ "config:app": { baseUrl: raw } });
-  } else {
-    await chrome.storage.local.remove("config:app");
-  }
-  $("app-saved").textContent = `Saved. Banner will use ${await getAppBaseUrl()}`;
-});
-
 renderInstalled();
-renderApp();

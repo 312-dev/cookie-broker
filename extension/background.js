@@ -17,9 +17,9 @@
 // jar ends up posted to the wrong server. Two installed profiles can want the
 // same site, and they are two separate bindings with separate tokens.
 
-import { allBindings, getToken } from "./registry.js";
-import { endpointsFor, PROTOCOL_VERSION } from "./profile.js";
-import { getAppBaseUrl, getTrack, getJob, getPurchases, postClaim, postPick } from "./appapi.js";
+import { allBindings, getToken, listProfiles, getProfile } from "./registry.js";
+import { endpointsFor, apiUrl, contentScriptsFor, PROTOCOL_VERSION } from "./profile.js";
+import { getJson, postJson, readPurchases, PURCHASE_LIMIT } from "./appapi.js";
 
 const HEARTBEAT_MIN = 15; // comfortably above any alarm-granularity clamp
 const DEBOUNCE_MS = 3000; // coalesce rotation bursts
@@ -391,10 +391,78 @@ chrome.cookies.onChanged.addListener((info) => {
   })();
 });
 
-// A profile installed or removed changes what the badge should say, and
-// nothing else would prompt a recount until the next heartbeat.
+// ---------------------------------------------------------------------------
+// in-page scripts
+// ---------------------------------------------------------------------------
+
+// Brings the registered content scripts in line with the installed profiles.
+//
+// These are registered at runtime rather than declared in the manifest because
+// a static matches list is fixed when the extension is packaged, and cannot
+// know which shops an app written next year sells through. That is the same
+// reason the site list moved into profiles, applied to the one thing that was
+// left behind: the banner used to be nailed to two shop domains, and the app's
+// own pages had to be localhost or be added to the manifest by hand.
+//
+// Nothing here widens what the extension may touch. Every pattern comes from a
+// domain the profile already asked for and was granted, and Chrome refuses to
+// register a script for a host it holds no permission over, so a withdrawn
+// grant makes this fail rather than quietly succeed.
+//
+// Replaced wholesale rather than diffed: getRegisteredContentScripts is the
+// truth about what is registered, and reconciling against a remembered list is
+// how a script for a removed profile survives.
+async function syncContentScripts() {
+  const { profiles } = await listProfiles();
+  const wanted = profiles.flatMap(contentScriptsFor);
+
+  // What the banner needs to know before it can read a URL: which shop it is
+  // standing on, and which fragment key marks an item. Published to storage
+  // rather than answered over a message, because a content script can read
+  // storage directly and a message cannot be sent without waking the service
+  // worker. Asking would mean waking it on every page load of every shop in
+  // every profile, including the overwhelming majority where the reader is
+  // just browsing and there is no marker at all.
+  await chrome.storage.local.set({
+    "banner:config": profiles.filter((p) => p.integration).map((p) => {
+      const byId = new Map(p.sites.map((s) => [s.id, s]));
+      return {
+        profileId: p.id,
+        appName: p.name,
+        marker: p.integration.marker,
+        stores: p.integration.sites
+          .map((id) => byId.get(id))
+          .filter(Boolean)
+          .map((s) => ({ id: s.id, label: s.label, domain: s.cookieDomain })),
+      };
+    }),
+  });
+
+  try {
+    const existing = await chrome.scripting.getRegisteredContentScripts();
+    if (existing.length) {
+      await chrome.scripting.unregisterContentScripts({ ids: existing.map((s) => s.id) });
+    }
+    if (wanted.length) await chrome.scripting.registerContentScripts(wanted);
+    log(`content scripts registered: ${wanted.map((s) => s.id).join(", ") || "none"}`);
+  } catch (e) {
+    // One bad registration must not take the seeder down with it: pushing
+    // jars is the job, and the banner is a convenience on top of it.
+    log("could not register content scripts:", e);
+  }
+}
+
+chrome.runtime.onInstalled.addListener(syncContentScripts);
+chrome.runtime.onStartup.addListener(syncContentScripts);
+
+// A profile installed or removed changes what the badge should say and which
+// pages should carry a banner, and nothing else would prompt either until the
+// next heartbeat.
 chrome.storage.local.onChanged.addListener((changes) => {
-  if (Object.keys(changes).some((k) => k.startsWith("profile:"))) refreshBadge();
+  if (Object.keys(changes).some((k) => k.startsWith("profile:"))) {
+    refreshBadge();
+    syncContentScripts();
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -474,88 +542,86 @@ async function bindingByKey(key) {
 }
 
 // ---------------------------------------------------------------------------
-// Library Wishlist app bridge
+// in-page integration
 //
-// The banner a content script injects on a store page cannot call the app
-// directly (see appapi.js for why); it reaches the app through these message
-// types instead. This is a feature of this extension rather than part of the
-// broker protocol, and it is configured separately on the options page.
+// An app may ask for one named in-page capability, "purchase-return": a bar on
+// a shop's page after a purchase, offering to file it and to go back to the
+// list. The profile says which shops, which URL marker, and which paths on its
+// own server. It never says what is drawn or what is called; that is all here
+// and in content/banner.js.
 //
-// Unlike push/diagnose above, a rejected promise here must never reach the
-// caller as an unanswered sendResponse - the banner has no other way to find
-// out something went wrong, so every branch below catches and turns a failure
-// into {ok:false, error}.
+// The banner cannot reach the app directly. It runs inside a page the shop
+// controls, so its own fetch would be cross-origin against the app and would
+// die on the shop's CSP. It sends a message instead, and every branch below
+// answers, because a rejected promise reaching sendResponse leaves the banner
+// waiting with nothing to show.
 // ---------------------------------------------------------------------------
 
-// Used by "lw-return": brings an already-open wishlist tab back into view
-// instead of stacking a duplicate every time someone clicks "back to my list".
-// Returns which of the two it did, so the caller can report that back to the
-// banner rather than guessing from the outside.
-async function focusOrOpenWishlistTab() {
-  const base = await getAppBaseUrl();
+// Brings an already-open app tab back into view instead of stacking a
+// duplicate every time someone clicks "back to my list".
+async function focusOrOpenAppTab(origin) {
   let tabs = [];
   try {
-    // A match pattern's host may not carry a port, and `${base}/*` does
-    // whenever the app is served on one (a local run on :8080, a deployment
-    // on :8091 behind its proxy). Chrome rejects the whole pattern as
-    // invalid, so querying with the base verbatim would throw here every time
+    // A match pattern's host may not carry a port, and an origin does
+    // whenever the app is served on one. Chrome rejects the whole pattern as
+    // invalid, so querying with the origin verbatim would throw every time
     // and quietly degrade to always opening a new tab. Query the portless
-    // origin and let the exact-address check below put the port back.
-    const url = new URL(base);
+    // host and let the exact-address check below put the port back.
+    const url = new URL(origin);
     tabs = await chrome.tabs.query({ url: `${url.protocol}//${url.hostname}/*` });
   } catch (e) {
-    // A base URL the manifest does not cover throws here too. Treat it as
-    // "found nothing" rather than letting it propagate, because propagating
-    // would leave "lw-return" unanswered and the banner waiting with no
-    // explanation.
-    log("focusOrOpenWishlistTab: tabs.query threw, falling back to a new tab:", e);
+    log("focusOrOpenAppTab: tabs.query threw, falling back to a new tab:", e);
   }
 
-  // This is the real check, and the query above is only a filter. Two ways
-  // that filter is looser than it looks: it carries no port, so another
-  // service on the same host would pass it, and Chrome IGNORES the url
-  // property entirely when the extension holds neither the "tabs" permission
-  // nor host_permissions for the pattern, returning every open tab rather
-  // than an error. Trusting tabs[0] would therefore activate whatever the
-  // reader happened to have open first. Confirming the full address here is
-  // what makes the failure mode "opened a second wishlist tab" instead of
-  // "yanked you to an unrelated one". tab.url is itself only populated for
-  // tabs we hold permission over, so a tab with none can never satisfy this.
-  // The `/` is load-bearing: base carries no trailing slash, so a bare
+  // This is the real check; the query above is only a filter. It carries no
+  // port, so another service on the same host would pass it, and Chrome
+  // IGNORES the url property entirely when the extension holds no permission
+  // for the pattern, returning every open tab rather than an error. Trusting
+  // tabs[0] would therefore activate whatever the reader had open first. The
+  // trailing `/` is load-bearing: an origin has no trailing slash, so a bare
   // startsWith would also accept a host that merely begins with ours.
-  const tab = tabs.find((t) => t.url === base || (t.url || "").startsWith(`${base}/`));
+  const tab = tabs.find((t) => t.url === origin || (t.url || "").startsWith(`${origin}/`));
   if (tab) {
-    log(`focusOrOpenWishlistTab: focusing existing tab ${tab.id}`);
     await chrome.tabs.update(tab.id, { active: true });
     await chrome.windows.update(tab.windowId, { focused: true });
     return "focused";
   }
-
-  log(`focusOrOpenWishlistTab: no open tab for ${base}, opening one`);
-  await chrome.tabs.create({ url: base });
+  await chrome.tabs.create({ url: origin });
   return "opened";
 }
 
-// Used by "lw-return" to decide between history.back() and focus-or-open.
-// Compares parsed origins, never string prefixes: the referrer Chrome
-// actually sends here is origin-only, e.g. "http://127.0.0.1:8080/" rather
-// than the full page URL, because that is what the app's default referrer
-// policy (strict-origin-when-cross-origin) sends on a cross-origin
-// navigation to the store - a prefix or full-URL match would never fire.
-// A blank or malformed referrer (typed URL, bookmark, "Referrer-Policy:
-// no-referrer" somewhere upstream) must read as "not a match", not throw -
-// the caller has already committed to answering "lw-return" one way or the
-// other by the time this runs.
-function referrerIsFromApp(referrer, base) {
+// Compares parsed origins, never string prefixes. The referrer Chrome sends
+// here is origin-only, e.g. "http://127.0.0.1:8080/" rather than the full page
+// URL, because that is what strict-origin-when-cross-origin sends on a
+// navigation to the shop, so a full-URL match would never fire. A blank or
+// malformed referrer must read as "not a match" rather than throw: the caller
+// has already committed to answering one way or the other.
+function referrerIsFromApp(referrer, origin) {
   if (!referrer) return false;
   try {
-    return new URL(referrer).origin === new URL(base).origin;
+    return new URL(referrer).origin === new URL(origin).origin;
   } catch (e) {
     return false;
   }
 }
 
+// Resolves the profile a banner message names, and refuses one that has no
+// integration. A stale banner in an old tab can outlive the profile that put
+// it there.
+async function integrationProfile(profileId) {
+  const profile = await getProfile(profileId).catch(() => null);
+  if (!profile) throw new Error("That app is no longer connected.");
+  if (!profile.integration) throw new Error(`${profile.name} no longer offers this.`);
+  return profile;
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  const answer = (work) => {
+    work.then((value) => sendResponse({ ok: true, ...value }))
+        .catch((e) => sendResponse({ ok: false, error: e.message }));
+    return true; // async response
+  };
+
   if (msg && msg.type === "push") {
     (async () => {
       if (!msg.key) return pushAll("manual");
@@ -565,18 +631,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     })()
       .then(() => sendResponse({ done: true }))
       .catch((e) => sendResponse({ done: false, error: e.message }));
-    return true; // async response
-  }
-  if (msg && msg.type === "signin") {
-    (async () => {
-      const binding = await bindingByKey(msg.key);
-      if (!binding) throw new Error(`${msg.key} is not installed.`);
-      return openSignIn(binding);
-    })()
-      .then((tabId) => sendResponse({ ok: true, tabId }))
-      .catch((e) => sendResponse({ ok: false, error: e.message }));
     return true;
   }
+
+  if (msg && msg.type === "signin") {
+    return answer((async () => {
+      const binding = await bindingByKey(msg.key);
+      if (!binding) throw new Error(`${msg.key} is not installed.`);
+      return { tabId: await openSignIn(binding) };
+    })());
+  }
+
   if (msg && msg.type === "diagnose") {
     allBindings()
       .then((bindings) => Promise.all(bindings.map(diagnose)))
@@ -584,12 +649,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       .catch((e) => sendResponse({ results: [], error: e.message }));
     return true;
   }
+
   // What the popup draws. Built here rather than read from storage by the
-  // popup, so that "which sites exist" and "what state are they in" come from
-  // one place and cannot disagree after a profile is removed.
+  // popup, so "which sites exist" and "what state are they in" come from one
+  // place and cannot disagree after a profile is removed.
   if (msg && msg.type === "status") {
-    allBindings()
-      .then((bindings) =>
+    return answer(
+      allBindings().then((bindings) =>
         Promise.all(bindings.map(async (b) => ({
           key: keyOf(b),
           profileId: b.profile.id,
@@ -599,65 +665,71 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           canSignIn: Boolean(b.site.signInUrl),
           status: await getStatus(b),
         }))),
-      )
-      .then((sites) => sendResponse({ ok: true, sites }))
-      .catch((e) => sendResponse({ ok: false, error: e.message }));
-    return true;
+      ).then((sites) => ({ sites })),
+    );
   }
-  if (msg && msg.type === "lw-track") {
-    getTrack(msg.trackId)
-      .then((track) => sendResponse({ ok: true, track }))
-      .catch((e) => sendResponse({ ok: false, error: e.message }));
-    return true;
+
+  if (msg && msg.type === "app-item") {
+    return answer((async () => {
+      const profile = await integrationProfile(msg.profileId);
+      return { item: await getJson(apiUrl(profile, "item", { id: msg.itemId }), profile.name) };
+    })());
   }
-  if (msg && msg.type === "lw-job") {
-    getJob(msg.jobId)
-      .then((job) => sendResponse({ ok: true, job }))
-      .catch((e) => sendResponse({ ok: false, error: e.message }));
-    return true;
+
+  if (msg && msg.type === "app-job") {
+    return answer((async () => {
+      const profile = await integrationProfile(msg.profileId);
+      return { job: await getJson(apiUrl(profile, "job", { id: msg.jobId }), profile.name) };
+    })());
   }
-  if (msg && msg.type === "lw-purchases") {
-    getPurchases(msg.store)
-      .then((r) => sendResponse({ ok: true, purchases: r.purchases, hiddenOwned: r.hiddenOwned }))
-      .catch((e) => sendResponse({ ok: false, error: e.message }));
-    return true;
+
+  if (msg && msg.type === "app-purchases") {
+    return answer((async () => {
+      const profile = await integrationProfile(msg.profileId);
+      const url = `${apiUrl(profile, "purchases", { store: msg.store })}?limit=${PURCHASE_LIMIT}`;
+      return readPurchases(await getJson(url, profile.name));
+    })());
   }
-  if (msg && msg.type === "lw-pick") {
-    postPick(msg.trackId, msg)
-      .then((jobId) => sendResponse({ ok: true, jobId }))
-      .catch((e) => sendResponse({ ok: false, error: e.message }));
-    return true;
+
+  if (msg && msg.type === "app-claim") {
+    return answer((async () => {
+      const profile = await integrationProfile(msg.profileId);
+      const body = await postJson(
+        apiUrl(profile, "claim", { id: msg.itemId }), { store: msg.store }, profile.name);
+      return { jobId: body.job_id };
+    })());
   }
-  if (msg && msg.type === "lw-claim") {
-    postClaim(msg.trackId, msg.store)
-      .then((jobId) => sendResponse({ ok: true, jobId }))
-      .catch((e) => sendResponse({ ok: false, error: e.message }));
-    return true;
+
+  if (msg && msg.type === "app-pick") {
+    return answer((async () => {
+      const profile = await integrationProfile(msg.profileId);
+      const body = await postJson(
+        apiUrl(profile, "pick", { id: msg.itemId }),
+        { store: msg.store, item_key: msg.itemKey, title: msg.title, artist: msg.artist },
+        profile.name);
+      return { jobId: body.job_id };
+    })());
   }
-  if (msg && msg.type === "lw-return") {
-    (async () => {
-      const base = await getAppBaseUrl();
-      // Two separate facts have to hold, and each side owns one of them.
-      // This side knows the app's address, so it judges the referrer. Only
-      // the banner can tell whether one step back is still the wishlist
-      // rather than a page the buyer browsed to since landing, so it says so
-      // in canGoBack. Read a missing value as true: a banner from an older
-      // build sends no such field, and the referrer test alone is what it
-      // used to rely on.
+
+  if (msg && msg.type === "app-return") {
+    return answer((async () => {
+      const profile = await integrationProfile(msg.profileId);
+      // Two separate facts have to hold, and each side owns one. This side
+      // knows the app's address, so it judges the referrer. Only the banner
+      // can tell whether one step back is still the list rather than a page
+      // the buyer browsed to since landing, so it says so in canGoBack. Read
+      // a missing value as true: a banner from an older build sends no such
+      // field, and the referrer test alone is what it used to rely on.
       const callerCanGoBack = !msg || msg.canGoBack !== false;
-      if (callerCanGoBack && referrerIsFromApp(msg && msg.referrer, base)) {
-        // The store tab got here from the app in this same tab, so the app
-        // is still one history entry back. Going there via focus-or-open
-        // would be a fresh navigation and lose exactly the state (scroll
-        // position, filters, lazily-loaded rows) this whole feature exists
-        // to keep - the caller goes back in its own history instead.
-        return "back";
+      if (callerCanGoBack && referrerIsFromApp(msg.referrer, profile.receiver.origin)) {
+        // The shop tab got here from the app in this same tab, so the app is
+        // still one history entry back. Going there via focus-or-open would
+        // be a fresh navigation and lose exactly the state (scroll position,
+        // filters, lazily-loaded rows) this whole feature exists to keep.
+        return { action: "back" };
       }
-      return focusOrOpenWishlistTab();
-    })()
-      .then((action) => sendResponse({ ok: true, action }))
-      .catch((e) => sendResponse({ ok: false, error: e.message }));
-    return true;
+      return { action: await focusOrOpenAppTab(profile.receiver.origin) };
+    })());
   }
 });
 

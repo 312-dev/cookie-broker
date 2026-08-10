@@ -6,7 +6,8 @@
   "permissions": [
     "cookies",
     "storage",
-    "alarms"
+    "alarms",
+    "scripting"
   ],
   "host_permissions": [
     "http://localhost/*",
@@ -16,37 +17,15 @@
     "https://*/*",
     "http://*/*"
   ],
-  "content_scripts": [
-    {
-      "matches": [
-        "https://*.qobuz.com/*",
-        "https://*.bandcamp.com/*"
-      ],
-      "js": [
-        "content/banner.js"
-      ],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "http://localhost/*",
-        "http://127.0.0.1/*"
-      ],
-      "js": [
-        "content/present.js"
-      ],
-      "run_at": "document_start"
-    }
-  ],
-  "background": {
-    "service_worker": "background.js",
-    "type": "module"
-  },
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
   },
   "action": {
     "default_popup": "popup.html",

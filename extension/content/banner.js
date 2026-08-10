@@ -11,7 +11,7 @@
 //
 // Wrapped in an IIFE so an early `return` can bail out cleanly - a bare
 // top-level `return` is a syntax error in a classic script.
-(function () {
+(async function () {
   "use strict";
 
   const HOST_ID = "lw-return-banner-host";
@@ -40,33 +40,60 @@
   const BAR_H = 44;
 
   // ---------------------------------------------------------------------
-  // marker
+  // configuration
   //
-  // The app appends #lw=<id> (possibly after other fragment keys) to the
-  // redirect URL it sends the buyer to. An absent or non-numeric value is
-  // treated the same as "no marker" - this is what makes the fallback need
-  // no code: visit the store on your own, and .get("lw") is null, full stop.
+  // None of this is known here. Which shop this is, what the app is called,
+  // and which fragment key marks an item all come from the installed profile,
+  // and the worker answers with them before anything is drawn. That is what
+  // lets a second app be connected without editing this file: the profile
+  // carries the configuration, and the behaviour stays here.
   // ---------------------------------------------------------------------
 
+  let config = null;
+
+  // Read straight from storage rather than asked over a message. A content
+  // script may read chrome.storage directly, and a message cannot be sent
+  // without waking the service worker, which would mean waking it on every
+  // page of every shop any profile mentions, almost always to be told there
+  // is no marker and nothing to do.
+  //
+  // The hostname is matched the careful way, exact or on a dot boundary. A
+  // plain includes("qobuz.com") would also match notqobuz.com.evil.example,
+  // which is precisely the host that would try it.
+  async function loadConfig() {
+    let apps = [];
+    try {
+      apps = (await chrome.storage.local.get("banner:config"))["banner:config"] || [];
+    } catch (e) {
+      return null; // extension reloaded out from under this page
+    }
+    const host = location.hostname.toLowerCase();
+    for (const app of apps) {
+      for (const store of app.stores || []) {
+        const d = (store.domain || "").toLowerCase();
+        if (!d) continue;
+        if (host === d || host.endsWith(`.${d}`)) {
+          return {
+            profileId: app.profileId, appName: app.appName, marker: app.marker,
+            storeId: store.id, storeLabel: store.label,
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  // The app appends #<marker>=<id> (possibly after other fragment keys) to the
+  // redirect URL it sends the buyer to. An absent or non-numeric value is
+  // treated the same as "no marker" - this is what makes the fallback need no
+  // code: visit the shop on your own, and .get() is null, full stop.
   function readTrackId() {
-    const raw = new URLSearchParams(location.hash.slice(1)).get("lw");
+    if (!config) return null;
+    const raw = new URLSearchParams(location.hash.slice(1)).get(config.marker);
     if (raw === null) return null;
     const id = Number(raw);
     return Number.isInteger(id) && id > 0 ? id : null;
   }
-
-  // ---------------------------------------------------------------------
-  // store id from hostname
-  //
-  // endsWith with a leading dot, plus an exact match for the bare domain.
-  // A plain `includes("qobuz.com")` would also match
-  // notqobuz.com.evil.example, which is exactly the host that would try it.
-  // ---------------------------------------------------------------------
-
-  const KNOWN_STORES = [
-    { id: "qobuz", domain: "qobuz.com", label: "Qobuz" },
-    { id: "bandcamp", domain: "bandcamp.com", label: "Bandcamp" },
-  ];
 
   // A tiny stroked icon, built through the DOM. createElementNS rather than
   // createElement because an <svg> made in the HTML namespace parses but never
@@ -87,13 +114,6 @@
       root.append(path);
     }
     return root;
-  }
-
-  function storeIdFromHostname(hostname) {
-    for (const { id, domain } of KNOWN_STORES) {
-      if (hostname === domain || hostname.endsWith("." + domain)) return id;
-    }
-    return null;
   }
 
   // ---------------------------------------------------------------------
@@ -155,7 +175,7 @@
     // The worker judges the other half, whether the referrer is the app at
     // all, because the app's address lives over there. Both have to hold.
     const res = await sendMessage({
-      type: "lw-return",
+      type: "app-return", profileId: config.profileId,
       referrer: document.referrer,
       canGoBack: readTrackId() !== null,
     });
@@ -169,7 +189,29 @@
   // entry
   // ---------------------------------------------------------------------
 
-  let trackId = readTrackId();
+  // Asked on every shop page this is registered for, before the marker can
+  // even be read, since the marker is part of the answer. An app that has
+  // since been removed answers "not configured" and this does nothing at all,
+  // which is also what a stale content script from a removed profile does
+  // until Chrome tears it down.
+  // Declared before the early return below, not after it. onHashChange reads
+  // this, and the no-config path registers that listener and returns without
+  // ever reaching a declaration placed further down: `let` would leave it in
+  // the temporal dead zone for the whole life of the page, so the first hash
+  // change on a shop with no app would throw instead of doing nothing.
+  let trackId = null;
+
+  // A marker is `key=value` in the fragment, so a hash with no `=` in it
+  // cannot be carrying one. Checked before anything else so that browsing a
+  // shop normally costs nothing at all: no storage read, no message, no DOM.
+  // The hashchange listener picks up a marker that arrives later.
+  if (location.hash.includes("=")) config = await loadConfig();
+  if (config === null) {
+    window.addEventListener("hashchange", onHashChange);
+    return;
+  }
+
+  trackId = readTrackId();
 
   if (trackId === null) {
     // Qobuz is a single-page app: the tab can be sitting on qobuz.com with
@@ -184,12 +226,17 @@
 
   showBanner(trackId);
 
-  function onHashChange() {
+  async function onHashChange() {
     // Once the bar is up it stays until the buyer dismisses or claims it;
     // it must not blink out because a later in-store click changed the
     // fragment again. This also means the listener only ever fires the
     // showBanner path once per page - after that it is a no-op forever.
     if (trackId !== null) return;
+    // A shop that is a single-page app rewrites its own fragment constantly,
+    // so this is reached on pages that never had a marker and never will.
+    // The config is fetched on the first hash that could carry one, and kept.
+    if (config === null && location.hash.includes("=")) config = await loadConfig();
+    if (config === null) return;
     const id = readTrackId();
     if (id === null) return;
     trackId = id;
@@ -210,11 +257,11 @@
     // catches that case too, since the two copies do not share scope.
     if (document.documentElement.querySelector("#" + HOST_ID)) return;
 
-    const storeId = storeIdFromHostname(location.hostname);
-    // For button copy only. Falls back to the id so an unlabelled store reads
-    // as something rather than "Sign in to undefined".
-    const storeLabel =
-      (KNOWN_STORES.find((s) => s.id === storeId) || {}).label || storeId || "the store";
+    // Resolved by the worker from the profile's own site list, never from
+    // anything this page said about itself, so a shop cannot claim to be a
+    // different shop in order to be offered a different account's purchases.
+    const storeId = config.storeId;
+    const storeLabel = config.storeLabel || storeId || "the shop";
 
     const state = {
       phase: "loading", // loading -> ready -> claiming -> claimed | error
@@ -511,7 +558,7 @@
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
         if (dismissed) return;
 
-        const res = await sendMessage({ type: "lw-job", jobId });
+        const res = await sendMessage({ type: "app-job", profileId: config.profileId, jobId });
         if (!res.ok) {
           // The claim itself was accepted, so this is a reporting failure and
           // not a failed purchase. Saying so is the difference between "we
@@ -568,7 +615,7 @@
       setNote("Reading your purchases.");
       cancelBtn.focus();
 
-      const res = await sendMessage({ type: "lw-purchases", store: storeId });
+      const res = await sendMessage({ type: "app-purchases", profileId: config.profileId, store: storeId });
       if (!res.ok) {
         setNote(res.error);
         return;
@@ -680,7 +727,7 @@
       confirmBtn.disabled = true;
       setNote("Filing it.");
       const res = await sendMessage({
-        type: "lw-pick", trackId: id, store: storeId,
+        type: "app-pick", profileId: config.profileId, itemId: id, store: storeId,
         itemKey: picked.item_key, title: picked.title, artist: picked.artist,
       });
       if (!res.ok) {
@@ -722,9 +769,9 @@
 
     loadTrack();
     async function loadTrack() {
-      const res = await sendMessage({ type: "lw-track", trackId: id });
+      const res = await sendMessage({ type: "app-item", profileId: config.profileId, itemId: id });
       if (res.ok) {
-        state.track = res.track;
+        state.track = res.item;
       } else {
         state.trackError = res.error;
       }
@@ -745,7 +792,9 @@
       // the receiver confirms the session is live again, and the button turns
       // back into the retry so the next press is the claim they came for.
       if (refused && state.job.error_code === "signed_out" && !state.signInPrompted) {
-        const res = await sendMessage({ type: "signin", siteId: storeId });
+        const res = await sendMessage({
+          type: "signin", key: `${config.profileId}/${storeId}`,
+        });
         if (!res.ok) {
           state.phase = "error";
           state.message = res.error;
@@ -781,7 +830,7 @@
       state.job = null;
       render();
 
-      const res = await sendMessage({ type: "lw-claim", trackId: id, store: storeId });
+      const res = await sendMessage({ type: "app-claim", profileId: config.profileId, itemId: id, store: storeId });
       if (res.ok) {
         state.phase = "claimed";
         state.jobId = res.jobId;
