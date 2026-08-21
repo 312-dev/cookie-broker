@@ -32,11 +32,24 @@ function el(tag, className, text) {
   return node;
 }
 
+// A sync writes one storage status per binding, each firing onChanged (see
+// the listener at the bottom of this file) on top of the sync button's own
+// explicit call below -- so several renders can be in flight together. Each
+// one clears the list before its own `await`, so without this guard an
+// earlier-started render can still land after a later one and append a
+// second copy of every row on top of what the later render already drew.
+// A generation counter lets a render recognize it's been superseded and
+// bail before touching the DOM, rather than trying to serialize the calls.
+let renderGeneration = 0;
+
 async function render() {
+  const generation = ++renderGeneration;
   const host = document.getElementById("sites");
-  host.textContent = "";
 
   const res = await chrome.runtime.sendMessage({ type: "status" });
+  if (generation !== renderGeneration) return; // a newer render has since started
+
+  host.textContent = "";
   const sites = (res && res.sites) || [];
 
   if (!sites.length) {
