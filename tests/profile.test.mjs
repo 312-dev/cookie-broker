@@ -313,6 +313,16 @@ test("a profile cannot supply the script that runs, only which pages it runs on"
     "registered a script that did not come from this extension");
 });
 
+// A pasted profile is validated again on install and on every later read, from
+// the stored copy, which carries only the origin. The options page records that
+// origin as the source; without it the second validation has no address.
+test("a pasted profile validates again from its stored copy and origin", () => {
+  const pasted = parseProfile(JSON.stringify(GOOD()));
+  refuses(pasted, "no receiver address", { sourceUrl: "" });
+  const again = validateProfile(pasted, { sourceUrl: pasted.receiver.origin });
+  assert(again.receiver.origin === "https://wishlist.example.com", "the receiver moved on revalidation");
+});
+
 const failed = results.filter((r) => !r.ok);
 for (const r of results) {
   console.log(`${r.ok ? "ok  " : "FAIL"} ${r.name}`);

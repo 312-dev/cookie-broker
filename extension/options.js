@@ -98,7 +98,12 @@ $("load").addEventListener("click", async () => {
       note($("connect-note"), `Reading ${origin}${WELL_KNOWN_PATH} ...`);
       showPreview(await fetchProfile(origin), origin);
     } else {
-      showPreview(parseProfile($("paste").value), "");
+      // A pasted profile names its own receiver in `receiver.base`, and the
+      // validated copy keeps only the resulting origin. Every later read
+      // (install, the worker, the installed list) validates the stored copy
+      // again, so that origin is recorded as where the profile came from.
+      const pasted = parseProfile($("paste").value);
+      showPreview(pasted, pasted.receiver.origin);
     }
     note($("connect-note"), "");
   } catch (e) {
